@@ -1,0 +1,16 @@
+# Yerel geliştirme veritabanı. Uygulama başlarken Spring Boot bunu otomatik çalıştırır.
+# Elle başlatmak için: docker compose up -d
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: testhub
+      POSTGRES_USER: testhub
+      POSTGRES_PASSWORD: testhub
+    ports:
+      - "5432:5432"
+    volumes:
+      - testhub-db:/var/lib/postgresql/data
+
+volumes:
+  testhub-db:
