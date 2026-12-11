@@ -11,7 +11,8 @@ Geliştirici yazılıma yeni başlayan bir mühendis. Kod yazarken her yeni kavr
   eski Boot 3 örneklerindeki starter adları birebir geçerli değil)
 - PostgreSQL 17, şema Flyway ile yönetilir
 - Testler: JUnit 5 + Testcontainers (gerçek PostgreSQL)
-- Frontend (ileride): React + TypeScript + Vite, `frontend/` klasöründe
+- Frontend: React 19 + TypeScript + Vite 8, `frontend/` klasöründe. Vite dev sunucusu (5173) `/api` isteklerini
+  backend'e (8080) proxy'ler; bu yüzden CORS ayarı yok. Backend çağrıları `frontend/src/api/` altında toplanır.
 - Lombok yok; getter/setter elle (IntelliJ ile üretilir)
 
 ## Komutlar
@@ -19,6 +20,11 @@ Geliştirici yazılıma yeni başlayan bir mühendis. Kod yazarken her yeni kavr
 ```powershell
 .\mvnw test              # tüm testler (Docker açık olmalı)
 .\mvnw spring-boot:run   # uygulamayı çalıştır; compose.yaml ile PostgreSQL'i kendisi açar
+
+cd frontend
+npm install              # ilk seferde / package.json değişince
+npm run dev              # http://localhost:5173 (backend açık olmalı)
+npm run build            # tip kontrolü + üretim derlemesi
 ```
 
 ## Kod düzeni
