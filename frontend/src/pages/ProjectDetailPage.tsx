@@ -9,6 +9,7 @@ import {
   type Environment,
 } from '../api/environments'
 import { getProject, type Project } from '../api/projects'
+import ApiSpecsSection from '../components/ApiSpecsSection'
 
 // "/projects/:projectId" sayfası: projenin bilgileri ve ortamları (DEV, TEST, UAT...).
 //
@@ -196,6 +197,8 @@ export default function ProjectDetailPage() {
           </tbody>
         </table>
       )}
+
+      <ApiSpecsSection projectId={projectId} />
     </>
   )
 }

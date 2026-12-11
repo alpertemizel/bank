@@ -1,0 +1,56 @@
+# Testlerde kullanılan sentetik (uydurma) bir OpenAPI 3 tanımı. Gerçek PayHub API'si değildir.
+openapi: 3.0.3
+info:
+  title: PayHub Payments API
+  version: 1.2.0
+paths:
+  /payments:
+    get:
+      operationId: listPayments
+      summary: Ödemeleri listele
+      tags: [Payments]
+      responses:
+        '200':
+          description: OK
+    post:
+      operationId: createPayment
+      summary: Yeni ödeme oluştur
+      tags: [Payments]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+      responses:
+        '201':
+          description: Created
+  /payments/{paymentId}:
+    get:
+      operationId: getPayment
+      summary: Ödeme detayı
+      tags: [Payments]
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+    delete:
+      operationId: cancelPayment
+      summary: Ödemeyi iptal et
+      deprecated: true
+      responses:
+        '204':
+          description: No Content
+components:
+  schemas:
+    PaymentRequest:
+      type: object
+      properties:
+        amount:
+          type: number
+        currency:
+          type: string

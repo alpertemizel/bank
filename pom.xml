@@ -69,6 +69,13 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- OpenAPI 3 / Swagger 2 dosyalarını (JSON veya YAML) okuyup Java nesnelerine çevirir -->
+        <dependency>
+            <groupId>io.swagger.parser.v3</groupId>
+            <artifactId>swagger-parser</artifactId>
+            <version>2.1.49</version>
+        </dependency>
+
         <!-- ===== Test ===== -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

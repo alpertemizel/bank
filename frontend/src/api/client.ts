@@ -15,9 +15,12 @@ export class ApiError extends Error {
 // async/await: fetch sonucu hemen gelmez (ağ isteği). "await", sonuç gelene kadar bekler;
 // "async" fonksiyon da sonucu bir Promise (ileride gelecek değer) olarak döner.
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Dosya yüklemede gövde FormData olur. O durumda Content-Type'ı tarayıcı kendisi yazar
+  // ("multipart/form-data; boundary=..."); biz elle "application/json" yazarsak istek bozulur.
+  const isFormData = init?.body instanceof FormData
   const response = await fetch(path, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    headers: isFormData ? init?.headers : { 'Content-Type': 'application/json', ...init?.headers },
   })
 
   if (!response.ok) {

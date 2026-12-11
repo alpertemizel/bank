@@ -1,0 +1,21 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "Titan Accounts API",
+    "version": "0.9"
+  },
+  "basePath": "/v1",
+  "paths": {
+    "/accounts/{accountNo}": {
+      "get": {
+        "operationId": "getAccount",
+        "summary": "Hesap bilgisi",
+        "tags": ["Accounts"],
+        "parameters": [
+          { "name": "accountNo", "in": "path", "required": true, "type": "string" }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    }
+  }
+}

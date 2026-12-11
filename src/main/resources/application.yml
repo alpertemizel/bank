@@ -18,8 +18,23 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+  # Dosya yükleme sınırları (OpenAPI import). Varsayılan 1MB, büyük API tanımları için az.
+  # Sınır aşılırsa Spring isteği 413 (Payload Too Large) ile reddeder.
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
 server:
   port: 8080
+
+logging:
+  level:
+    # swagger-parser geçersiz bir dosyada uzun bir WARN + stack trace basar; mesajda yüklenen
+    # dosyanın içeriğinden parçalar olabilir. Hatayı zaten kullanıcıya 400 olarak dönüyoruz,
+    # log'a içerik sızmasın diye bu kütüphanenin yalnızca ERROR seviyesini görüyoruz.
+    io.swagger.v3.parser: ERROR
+    io.swagger.parser: ERROR
 
 management:
   endpoints:
