@@ -2,6 +2,7 @@ package com.demir.testhub.environment;
 
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
+import com.demir.testhub.outbound.UrlGuard;
 import com.demir.testhub.project.Project;
 import com.demir.testhub.project.ProjectRepository;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import java.util.Locale;
  * - Ortam her zaman var olan bir projeye bağlıdır (proje yoksa 404).
  * - Bir projede aynı isimde iki ortam olamaz (409). İsimler büyük harfe çevrilir: "dev" ve "DEV" aynı ortamdır.
  * - Base URL'nin sonundaki "/" atılır; böylece ileride baseUrl + "/payments" birleştirmesi "//" üretmez.
+ * - Base URL, SSRF allowlist'inden geçmeli (UrlGuard); izin verilmeyen adres → 400.
  */
 @Service
 @Transactional
@@ -22,10 +24,13 @@ public class EnvironmentService {
 
     private final EnvironmentRepository environmentRepository;
     private final ProjectRepository projectRepository;
+    private final UrlGuard urlGuard;
 
-    public EnvironmentService(EnvironmentRepository environmentRepository, ProjectRepository projectRepository) {
+    public EnvironmentService(EnvironmentRepository environmentRepository, ProjectRepository projectRepository,
+                              UrlGuard urlGuard) {
         this.environmentRepository = environmentRepository;
         this.projectRepository = projectRepository;
+        this.urlGuard = urlGuard;
     }
 
     @Transactional(readOnly = true)
@@ -88,7 +93,11 @@ public class EnvironmentService {
         return name.trim().toUpperCase(Locale.ROOT);
     }
 
-    private static String normalizeBaseUrl(String baseUrl) {
+    // static değil: urlGuard alanını kullanıyor.
+    private String normalizeBaseUrl(String baseUrl) {
+        // DNS'e sormadan kontrol: ortamı VPN dışındayken de tanımlayabilmek için.
+        // İstek anında ayrıca urlGuard.resolve() ile IP kontrolü yapılacak (API Explorer).
+        urlGuard.validate(baseUrl);
         String url = baseUrl.trim();
         while (url.endsWith("/")) {
             url = url.substring(0, url.length() - 1);

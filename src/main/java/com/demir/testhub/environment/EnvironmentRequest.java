@@ -10,7 +10,7 @@ import jakarta.validation.constraints.Size;
  *
  * @Pattern: değerin bir düzenli ifadeye (regex) uymasını şart koşar.
  * Buradaki regex: "http:// veya https:// ile başlasın, sonrasında boşluksuz en az bir karakter olsun".
- * Hangi adreslere gerçekten istek atılabileceği (SSRF allowlist) 2. haftada ayrıca eklenecek.
+ * Hangi adreslere gerçekten istek atılabileceğini (SSRF allowlist) ayrıca servis UrlGuard ile kontrol eder.
  */
 public record EnvironmentRequest(
 

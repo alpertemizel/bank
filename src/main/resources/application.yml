@@ -28,6 +28,17 @@ spring:
 server:
   port: 8080
 
+testhub:
+  outbound:
+    # SSRF koruması: TestHub yalnızca bu host'lara istek atar (bkz. UrlGuard).
+    # "*.demir.local" → payhub-dev.demir.local, titan-uat.demir.local ... (demir.local'in kendisi hariç).
+    # Ortam değişkeniyle değiştirmek için: TESTHUB_OUTBOUND_ALLOWEDHOSTS=*.demir.local,payhub-uat.internal
+    # Production adresleri bu listeye ASLA eklenmez.
+    allowed-hosts:
+      - "*.demir.local"
+    # true: localhost/127.0.0.1'e izin ver (yalnızca yerelde mock API ile denemek için).
+    allow-loopback: false
+
 logging:
   level:
     # swagger-parser geçersiz bir dosyada uzun bir WARN + stack trace basar; mesajda yüklenen

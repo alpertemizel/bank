@@ -65,38 +65,73 @@ class EnvironmentControllerTests {
                 """)).hasStatus(HttpStatus.BAD_REQUEST);
     }
 
+    // SSRF: application.yml'daki allowlist yalnızca *.demir.local'e izin veriyor.
+    @Test
+    void createWithHostOutsideAllowlistReturns400AndSavesNothing() {
+        MvcTestResult result = post(payHub.getId(), """
+                {"name": "PROD", "baseUrl": "https://payhub.demirbank.com.tr"}
+                """);
+
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(result).bodyJson().extractingPath("$.detail").asString().contains("allowlist");
+        assertThat(environmentRepository.count()).isZero();
+    }
+
+    @Test
+    void createWithCloudMetadataAddressReturns400() {
+        assertThat(post(payHub.getId(), """
+                {"name": "DEV", "baseUrl": "http://169.254.169.254/latest/meta-data"}
+                """)).hasStatus(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void updateToHostOutsideAllowlistReturns400AndKeepsOldUrl() {
+        Environment env = environmentRepository.save(new Environment(payHub, "DEV", "https://dev.demir.local"));
+
+        assertThat(mvc.put().uri("/api/projects/{p}/environments/{id}", payHub.getId(), env.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name": "DEV", "baseUrl": "http://localhost:8080"}
+                        """))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(environmentRepository.findById(env.getId()))
+                .get()
+                .extracting(Environment::getBaseUrl)
+                .isEqualTo("https://dev.demir.local");
+    }
+
     @Test
     void createForUnknownProjectReturns404() {
         assertThat(post(999_999L, """
-                {"name": "DEV", "baseUrl": "https://x.local"}
+                {"name": "DEV", "baseUrl": "https://x-dev.demir.local"}
                 """)).hasStatus(HttpStatus.NOT_FOUND);
     }
 
     @Test
     void createDuplicateNameInSameProjectReturns409() {
-        environmentRepository.save(new Environment(payHub, "UAT", "https://uat.local"));
+        environmentRepository.save(new Environment(payHub, "UAT", "https://uat.demir.local"));
 
         assertThat(post(payHub.getId(), """
-                {"name": "uat", "baseUrl": "https://uat2.local"}
+                {"name": "uat", "baseUrl": "https://uat2.demir.local"}
                 """)).hasStatus(HttpStatus.CONFLICT);
     }
 
     @Test
     void sameNameInDifferentProjectsIsAllowed() {
         Project titan = projectRepository.save(new Project("Titan", null));
-        environmentRepository.save(new Environment(payHub, "DEV", "https://payhub-dev.local"));
+        environmentRepository.save(new Environment(payHub, "DEV", "https://payhub-dev.demir.local"));
 
         assertThat(post(titan.getId(), """
-                {"name": "DEV", "baseUrl": "https://titan-dev.local"}
+                {"name": "DEV", "baseUrl": "https://titan-dev.demir.local"}
                 """)).hasStatus(HttpStatus.CREATED);
     }
 
     @Test
     void listReturnsOnlyThisProjectsEnvironmentsSortedByName() {
         Project titan = projectRepository.save(new Project("Titan", null));
-        environmentRepository.save(new Environment(payHub, "UAT", "https://uat.local"));
-        environmentRepository.save(new Environment(payHub, "DEV", "https://dev.local"));
-        environmentRepository.save(new Environment(titan, "TEST", "https://titan-test.local"));
+        environmentRepository.save(new Environment(payHub, "UAT", "https://uat.demir.local"));
+        environmentRepository.save(new Environment(payHub, "DEV", "https://dev.demir.local"));
+        environmentRepository.save(new Environment(titan, "TEST", "https://titan-test.demir.local"));
 
         assertThat(mvc.get().uri("/api/projects/{p}/environments", payHub.getId()))
                 .hasStatusOk()
@@ -106,7 +141,7 @@ class EnvironmentControllerTests {
     @Test
     void getEnvironmentOfAnotherProjectReturns404() {
         Project titan = projectRepository.save(new Project("Titan", null));
-        Environment titanDev = environmentRepository.save(new Environment(titan, "DEV", "https://titan-dev.local"));
+        Environment titanDev = environmentRepository.save(new Environment(titan, "DEV", "https://titan-dev.demir.local"));
 
         assertThat(mvc.get().uri("/api/projects/{p}/environments/{id}", payHub.getId(), titanDev.getId()))
                 .hasStatus(HttpStatus.NOT_FOUND);
@@ -114,15 +149,15 @@ class EnvironmentControllerTests {
 
     @Test
     void updateChangesNameAndUrl() {
-        Environment env = environmentRepository.save(new Environment(payHub, "DEV", "https://old.local"));
+        Environment env = environmentRepository.save(new Environment(payHub, "DEV", "https://old.demir.local"));
 
         assertThat(mvc.put().uri("/api/projects/{p}/environments/{id}", payHub.getId(), env.getId())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"name": "TEST", "baseUrl": "https://new.local"}
+                        {"name": "TEST", "baseUrl": "https://new.demir.local"}
                         """))
                 .hasStatusOk()
-                .bodyJson().extractingPath("$.baseUrl").isEqualTo("https://new.local");
+                .bodyJson().extractingPath("$.baseUrl").isEqualTo("https://new.demir.local");
 
         assertThat(environmentRepository.findById(env.getId()))
                 .get()
@@ -132,20 +167,20 @@ class EnvironmentControllerTests {
 
     @Test
     void updateToExistingNameReturns409() {
-        environmentRepository.save(new Environment(payHub, "UAT", "https://uat.local"));
-        Environment dev = environmentRepository.save(new Environment(payHub, "DEV", "https://dev.local"));
+        environmentRepository.save(new Environment(payHub, "UAT", "https://uat.demir.local"));
+        Environment dev = environmentRepository.save(new Environment(payHub, "DEV", "https://dev.demir.local"));
 
         assertThat(mvc.put().uri("/api/projects/{p}/environments/{id}", payHub.getId(), dev.getId())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"name": "UAT", "baseUrl": "https://dev.local"}
+                        {"name": "UAT", "baseUrl": "https://dev.demir.local"}
                         """))
                 .hasStatus(HttpStatus.CONFLICT);
     }
 
     @Test
     void deleteReturns204ThenGetReturns404() {
-        Environment env = environmentRepository.save(new Environment(payHub, "DEV", "https://dev.local"));
+        Environment env = environmentRepository.save(new Environment(payHub, "DEV", "https://dev.demir.local"));
 
         assertThat(mvc.delete().uri("/api/projects/{p}/environments/{id}", payHub.getId(), env.getId()))
                 .hasStatus(HttpStatus.NO_CONTENT);
@@ -155,7 +190,7 @@ class EnvironmentControllerTests {
 
     @Test
     void deletingProjectAlsoDeletesItsEnvironments() {
-        environmentRepository.save(new Environment(payHub, "DEV", "https://dev.local"));
+        environmentRepository.save(new Environment(payHub, "DEV", "https://dev.demir.local"));
 
         assertThat(mvc.delete().uri("/api/projects/{id}", payHub.getId()))
                 .hasStatus(HttpStatus.NO_CONTENT);
