@@ -80,8 +80,12 @@ public class EnvironmentService {
         }
     }
 
-    /** Ortam bu projeye ait değilse de "bulunamadı" sayılır. */
-    private Environment getEnvironment(Long projectId, Long id) {
+    /**
+     * Ortam bu projeye ait değilse de "bulunamadı" sayılır.
+     * public: aynı paketteki EnvironmentCredentialService de kullanıyor. Entity döndüğü için
+     * controller'lar çağırmaz; yalnızca servisler arasında kullanılır.
+     */
+    public Environment getEnvironment(Long projectId, Long id) {
         ensureProjectExists(projectId);
         return environmentRepository.findByIdAndProjectId(id, projectId)
                 .orElseThrow(() -> new NotFoundException("Ortam bulunamadı: " + id));

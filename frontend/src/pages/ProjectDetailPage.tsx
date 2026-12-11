@@ -11,6 +11,7 @@ import {
 } from '../api/environments'
 import { getProject, type Project } from '../api/projects'
 import ApiSpecsSection from '../components/ApiSpecsSection'
+import CredentialForm, { authTypeLabels } from '../components/CredentialForm'
 
 // "/projects/:projectId" sayfası: projenin bilgileri ve ortamları (DEV, TEST, UAT...).
 //
@@ -34,6 +35,11 @@ export default function ProjectDetailPage() {
   const [name, setName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // Kimlik bilgisi formu hangi ortam için açık? null → kapalı.
+  const [credentialEnvId, setCredentialEnvId] = useState<number | null>(null)
+  // Listeden o ortamı bul. Liste yenilenince form da güncel ortam bilgisini görür.
+  const credentialEnv = environments.find((env) => env.id === credentialEnvId) ?? null
 
   async function refreshEnvironments() {
     setEnvironments(await listEnvironments(projectId))
@@ -189,6 +195,7 @@ export default function ProjectDetailPage() {
                   <tr>
                     <th scope="col" className="ps-0">Ad</th>
                     <th scope="col">Base URL</th>
+                    <th scope="col">Kimlik bilgisi</th>
                     <th scope="col">Son güncelleme</th>
                     <th scope="col"></th>
                   </tr>
@@ -199,8 +206,23 @@ export default function ProjectDetailPage() {
                     <tr key={environment.id} className={environment.id === editingId ? 'table-active' : undefined}>
                       <td className="ps-0 font-semibold">{environment.name}</td>
                       <td><code>{environment.baseUrl}</code></td>
+                      <td>
+                        {environment.credential ? (
+                          <span className="flex items-center gap-2">
+                            <span className="badge badge-subtle-success">
+                              {authTypeLabels[environment.credential.authType]}
+                            </span>
+                            <code className="text-muted">{environment.credential.maskedSecret}</code>
+                          </span>
+                        ) : (
+                          <span className="text-muted">Yok</span>
+                        )}
+                      </td>
                       <td className="text-muted">{new Date(environment.updatedAt).toLocaleString('tr-TR')}</td>
                       <td className="pe-0 text-end">
+                        <button className="btn btn-text-primary btn-sm" onClick={() => setCredentialEnvId(environment.id)}>
+                          Kimlik bilgisi
+                        </button>
                         <button className="btn btn-text-primary btn-sm" onClick={() => startEdit(environment)}>
                           Düzenle
                         </button>
@@ -213,6 +235,17 @@ export default function ProjectDetailPage() {
                 </tbody>
               </table>
             </div>
+          )}
+
+          {credentialEnv && (
+            <CredentialForm
+              // key: başka bir ortama geçilince React formu sıfırdan kursun (eski ortamın alanları kalmasın).
+              key={credentialEnv.id}
+              projectId={projectId}
+              environment={credentialEnv}
+              onChanged={refreshEnvironments}
+              onClose={() => setCredentialEnvId(null)}
+            />
           )}
         </div>
       </div>

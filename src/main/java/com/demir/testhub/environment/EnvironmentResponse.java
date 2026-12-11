@@ -5,12 +5,14 @@ import java.time.Instant;
 /**
  * API'nin dışarıya döndüğü ortam görünümü.
  * Project nesnesinin tamamı yerine sadece projectId dönüyoruz; istemci projeyi isterse ayrıca çeker.
+ * credential: kimlik bilgisinin maskeli özeti (yoksa null). Sırrın kendisi asla dönmez.
  */
 public record EnvironmentResponse(
         Long id,
         Long projectId,
         String name,
         String baseUrl,
+        CredentialSummary credential,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -22,6 +24,7 @@ public record EnvironmentResponse(
                 environment.getProject().getId(),
                 environment.getName(),
                 environment.getBaseUrl(),
+                CredentialSummary.from(environment),
                 environment.getCreatedAt(),
                 environment.getUpdatedAt()
         );

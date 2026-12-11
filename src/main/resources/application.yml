@@ -38,6 +38,13 @@ testhub:
       - "*.demir.local"
     # true: localhost/127.0.0.1'e izin ver (yalnızca yerelde mock API ile denemek için).
     allow-loopback: false
+  crypto:
+    # Ortam token/şifrelerini şifreleyen AES-256 anahtarı (Base64, 32 bayt). Bkz. SecretCipher.
+    # Sunucularda TESTHUB_CRYPTO_KEY ortam değişkeni ZORUNLU. ":" sonrası yalnızca yerel geliştirme
+    # anahtarıdır; git'te durduğu için gizli değildir, gerçek ortamlarda kullanılmaz.
+    # Anahtar değişirse eski kayıtlar çözülemez. Yeni anahtar üretmek için (PowerShell):
+    #   $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+    key: ${TESTHUB_CRYPTO_KEY:sSdruC0Q57w5vf0Q5gTo5W6zvPEsQFKpOvz+DiKpU2I=}
 
 logging:
   level:

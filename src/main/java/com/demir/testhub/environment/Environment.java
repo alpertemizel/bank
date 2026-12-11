@@ -3,6 +3,8 @@ package com.demir.testhub.environment;
 import com.demir.testhub.project.Project;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -46,6 +48,26 @@ public class Environment {
     @Column(nullable = false, length = 500)
     private String baseUrl;
 
+    // --- Kimlik bilgisi (V3). Hepsi null ise ortamın kimlik bilgisi yok. ---
+
+    // EnumType.STRING: enum'u adıyla ("BEARER") saklar. Bkz. AuthType.
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private AuthType authType;
+
+    @Column(length = 200)
+    private String authUsername;
+
+    @Column(length = 100)
+    private String authHeaderName;
+
+    // Şifreli sır ("v1:..."). Düz metin bu entity'de hiç bulunmaz; şifreleme servis katmanında yapılır.
+    @Column(columnDefinition = "text")
+    private String authSecretEncrypted;
+
+    @Column(length = 20)
+    private String authSecretMasked;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -85,6 +107,43 @@ public class Environment {
 
     public void setBaseUrl(String baseUrl) {
         this.baseUrl = baseUrl;
+    }
+
+    public AuthType getAuthType() {
+        return authType;
+    }
+
+    public String getAuthUsername() {
+        return authUsername;
+    }
+
+    public String getAuthHeaderName() {
+        return authHeaderName;
+    }
+
+    public String getAuthSecretEncrypted() {
+        return authSecretEncrypted;
+    }
+
+    public String getAuthSecretMasked() {
+        return authSecretMasked;
+    }
+
+    /**
+     * Kimlik bilgisi alanları ayrı ayrı setter yerine tek metotla değişir: veritabanındaki
+     * "hepsi birlikte var ya da hepsi null" kuralı (environment_auth_complete_check) Java'da da korunur.
+     */
+    public void setCredential(AuthType authType, String username, String headerName,
+                              String secretEncrypted, String secretMasked) {
+        this.authType = authType;
+        this.authUsername = username;
+        this.authHeaderName = headerName;
+        this.authSecretEncrypted = secretEncrypted;
+        this.authSecretMasked = secretMasked;
+    }
+
+    public void clearCredential() {
+        setCredential(null, null, null, null, null);
     }
 
     public Instant getCreatedAt() {

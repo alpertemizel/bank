@@ -11,8 +11,9 @@ export default defineConfig({
     port: 5173,
     // Proxy: tarayıcı /api/... isteğini Vite'a (5173) gönderir, Vite onu Spring Boot'a (8080) iletir.
     // Tarayıcı açısından istek aynı adrese gittiği için CORS ayarı gerekmez.
+    // BACKEND_URL ortam değişkeni verilirse oraya yönlendirir (ör. ikinci bir backend 8081'de çalışırken).
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api': process.env.BACKEND_URL ?? 'http://localhost:8080',
     },
   },
 })
