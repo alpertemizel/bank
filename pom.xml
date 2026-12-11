@@ -76,6 +76,15 @@
             <version>2.1.49</version>
         </dependency>
 
+        <!-- Test edilen API'lere istek atan HTTP istemcisi (API Explorer, test motoru).
+             JDK'nın kendi istemcisi yerine bu: DNS çözümleyicisini değiştirebiliyoruz, böylece
+             SSRF kontrolü bağlantı kurulan IP'nin kendisinde yapılır (bkz. outbound.GuardedDnsResolver).
+             Sürümü Spring Boot yönetir, o yüzden <version> yok. -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
+
         <!-- ===== Test ===== -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

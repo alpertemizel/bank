@@ -1,6 +1,7 @@
 import { ArrowLeft } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
+import type { ApiEndpoint } from '../api/apiSpecs'
 import { ApiError, errorMessage } from '../api/client'
 import {
   createEnvironment,
@@ -12,6 +13,7 @@ import {
 import { getProject, type Project } from '../api/projects'
 import ApiSpecsSection from '../components/ApiSpecsSection'
 import CredentialForm, { authTypeLabels } from '../components/CredentialForm'
+import ExplorerSection from '../components/ExplorerSection'
 
 // "/projects/:projectId" sayfası: projenin bilgileri ve ortamları (DEV, TEST, UAT...).
 //
@@ -40,6 +42,18 @@ export default function ProjectDetailPage() {
   const [credentialEnvId, setCredentialEnvId] = useState<number | null>(null)
   // Listeden o ortamı bul. Liste yenilenince form da güncel ortam bilgisini görür.
   const credentialEnv = environments.find((env) => env.id === credentialEnvId) ?? null
+
+  // API Explorer'a "Dene" ile aktarılan endpoint. version her tıklamada artar; Explorer'ın key'i olarak
+  // kullanıyoruz, böylece aynı endpoint'e tekrar basılsa bile Explorer formu sıfırdan kurulur.
+  const [tryRequest, setTryRequest] = useState<{ endpoint: ApiEndpoint; version: number } | null>(null)
+  // useRef ile Explorer kartının DOM elemanına erişip "Dene"ye basılınca oraya kaydırıyoruz.
+  const explorerRef = useRef<HTMLDivElement>(null)
+
+  function handleTryEndpoint(endpoint: ApiEndpoint) {
+    setTryRequest({ endpoint, version: (tryRequest?.version ?? 0) + 1 })
+    // setTimeout(…, 0): React yeni Explorer'ı ekrana çizdikten sonra kaydır.
+    setTimeout(() => explorerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
+  }
 
   async function refreshEnvironments() {
     setEnvironments(await listEnvironments(projectId))
@@ -250,7 +264,17 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
-      <ApiSpecsSection projectId={projectId} />
+      <ApiSpecsSection projectId={projectId} onTryEndpoint={handleTryEndpoint} />
+
+      <div ref={explorerRef}>
+        <ExplorerSection
+          key={tryRequest?.version ?? 0}
+          projectId={projectId}
+          environments={environments}
+          initialMethod={tryRequest?.endpoint.httpMethod}
+          initialPath={tryRequest?.endpoint.path}
+        />
+      </div>
     </>
   )
 }

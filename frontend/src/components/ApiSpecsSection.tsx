@@ -8,20 +8,7 @@ import {
   type ApiEndpoint,
   type ApiSpec,
 } from '../api/apiSpecs'
-
-// HTTP method'a göre rozet rengi. Sınıf adlarını burada TAM yazıyoruz ("badge-subtle-" + renk gibi
-// parça parça birleştirmiyoruz): Tailwind kodu düz metin olarak tarar ve yalnızca tam geçen sınıfları üretir.
-const methodColors: Record<string, string> = {
-  GET: 'badge-subtle-success',
-  POST: 'badge-subtle-primary',
-  PUT: 'badge-subtle-warning',
-  PATCH: 'badge-subtle-info',
-  DELETE: 'badge-subtle-danger',
-}
-
-function methodBadgeClass(method: string): string {
-  return methodColors[method] ?? 'badge-subtle-neutral'
-}
+import { methodBadgeClass } from './methodBadge'
 
 // Proje detay sayfasındaki "API tanımları" bölümü: OpenAPI dosyası yükleme, yüklenenlerin listesi
 // ve seçilen tanımın endpoint'leri.
@@ -29,7 +16,16 @@ function methodBadgeClass(method: string): string {
 // Ayrı bir bileşen (component) olarak yazdık; ProjectDetailPage çok büyümesin.
 // Sayfa onu <ApiSpecsSection projectId={...} /> diye kullanır. "props" (burada projectId),
 // bir bileşene dışarıdan verilen girdilerdir; Java'daki constructor parametresi gibi düşünebilirsin.
-export default function ApiSpecsSection({ projectId }: { projectId: number }) {
+//
+// onTryEndpoint: bir endpoint'in "Dene" düğmesine basılınca çağrılır; sayfa onu API Explorer'a aktarır.
+// Fonksiyonu prop olarak almak, bu bileşenin Explorer'ı tanımasına gerek bırakmaz.
+export default function ApiSpecsSection({
+  projectId,
+  onTryEndpoint,
+}: {
+  projectId: number
+  onTryEndpoint: (endpoint: ApiEndpoint) => void
+}) {
   const [specs, setSpecs] = useState<ApiSpec[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -172,6 +168,7 @@ export default function ApiSpecsSection({ projectId }: { projectId: number }) {
                     <th scope="col">Path</th>
                     <th scope="col">Açıklama</th>
                     <th scope="col">Tag</th>
+                    <th scope="col"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -190,6 +187,11 @@ export default function ApiSpecsSection({ projectId }: { projectId: number }) {
                         {endpoint.summary ?? <span className="text-muted">{endpoint.operationId ?? '—'}</span>}
                       </td>
                       <td className="text-muted">{endpoint.tag ?? '—'}</td>
+                      <td className="pe-0 text-end">
+                        <button className="btn btn-text-primary btn-sm" onClick={() => onTryEndpoint(endpoint)}>
+                          Dene
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

@@ -38,6 +38,10 @@ testhub:
       - "*.demir.local"
     # true: localhost/127.0.0.1'e izin ver (yalnızca yerelde mock API ile denemek için).
     allow-loopback: false
+    # Test edilen API'lere atılan isteklerin sınırları (bkz. OutboundHttpClient).
+    connect-timeout: 5s       # bağlantı kurma
+    response-timeout: 30s     # isteğin tamamı
+    max-response-size: 1MB    # yanıt gövdesinin fazlası kesilir
   crypto:
     # Ortam token/şifrelerini şifreleyen AES-256 anahtarı (Base64, 32 bayt). Bkz. SecretCipher.
     # Sunucularda TESTHUB_CRYPTO_KEY ortam değişkeni ZORUNLU. ":" sonrası yalnızca yerel geliştirme

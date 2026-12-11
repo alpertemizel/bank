@@ -2,10 +2,15 @@ package com.demir.testhub.environment;
 
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.crypto.SecretCipher;
+import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -85,6 +90,34 @@ public class EnvironmentCredentialService {
         // @Transactional: metot bitince Hibernate değişen alanları kendisi UPDATE eder ("dirty checking");
         // save() çağırmaya gerek yok.
         environment.clearCredential();
+    }
+
+    /**
+     * Ortamın kimlik bilgisini çözüp (decrypt) isteğe eklenecek başlığa çevirir. Kimlik bilgisi yoksa boş.
+     *
+     * Optional: "değer olabilir de olmayabilir de" demenin tip güvenli yolu; null dönüp çağıranın
+     * kontrol etmeyi unutmasına izin vermez.
+     *
+     * Sonuç düz metin sır içerir: yalnızca istek gönderen kod (API Explorer, test motoru) kullanır,
+     * asla API yanıtına veya log'a yazılmaz.
+     */
+    public Optional<AuthHeader> authHeader(Environment environment) {
+        if (environment.getAuthType() == null) {
+            return Optional.empty();
+        }
+        String secret = secretCipher.decrypt(environment.getAuthSecretEncrypted());
+        AuthHeader header = switch (environment.getAuthType()) {
+            case BEARER -> new AuthHeader(HttpHeaders.AUTHORIZATION, "Bearer " + secret, List.of(secret));
+            case BASIC -> {
+                // Basic: "kullanıcı:şifre" metninin Base64 hali. Base64 şifreleme DEĞİLDİR, herkes geri çözebilir;
+                // bu yüzden Base64 halini de maskelenecek sırlar arasına ekliyoruz.
+                String encoded = Base64.getEncoder().encodeToString(
+                        (environment.getAuthUsername() + ":" + secret).getBytes(StandardCharsets.UTF_8));
+                yield new AuthHeader(HttpHeaders.AUTHORIZATION, "Basic " + encoded, List.of(secret, encoded));
+            }
+            case API_KEY -> new AuthHeader(environment.getAuthHeaderName(), secret, List.of(secret));
+        };
+        return Optional.of(header);
     }
 
     private static String requireUsername(String username) {

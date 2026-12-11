@@ -116,14 +116,36 @@ public class UrlGuard {
      *         arada cevap değişebilir.
      */
     public List<InetAddress> resolve(String url) {
-        String host = normalizeHost(validate(url).getHost());
-        InetAddress[] addresses;
+        String host = validate(url).getHost();
         try {
-            // IPv6 adresleri URL'de köşeli parantez içinde yazılır ("[fd00::1]"); çözümleme parantezsiz ister.
-            addresses = InetAddress.getAllByName(stripBrackets(host));
+            return resolveHost(host);
         } catch (UnknownHostException e) {
-            throw new BadRequestException("Host çözümlenemedi: " + host);
+            throw new BadRequestException("Host çözümlenemedi: " + normalizeHost(host));
         }
+    }
+
+    /**
+     * Yalnızca host adıyla çalışan kontrol: allowlist + DNS çözümleme + her IP'nin kontrolü.
+     * HTTP istemcisi bağlantı kurarken bunu çağırır (bkz. GuardedDnsResolver). Böylece kontrol edilen IP ile
+     * bağlanılan IP kesinlikle aynıdır; arada DNS cevabı değişse bile.
+     *
+     * @throws BadRequestException  host veya IP'lerinden biri izinli değilse
+     * @throws UnknownHostException host DNS'te bulunamazsa (izin sorunu değil, ağ sorunu)
+     */
+    public List<InetAddress> resolveHost(String rawHost) throws UnknownHostException {
+        String host = normalizeHost(rawHost);
+        // HTTP istemcisi IPv6 adresini köşeli parantezsiz verebilir ("fd00::1"); allowlist'te parantezli yazılıyor.
+        if (host.contains(":") && !host.startsWith("[")) {
+            host = "[" + host + "]";
+        }
+        if (!isInAllowlist(host)) {
+            throw new BadRequestException("Bu adrese istek atılmasına izin yok (allowlist dışında): " + host);
+        }
+        InetAddress literal = parseIpLiteral(host);
+        InetAddress[] addresses = literal != null
+                ? new InetAddress[]{literal}
+                // IPv6 adresleri URL'de köşeli parantez içinde yazılır ("[fd00::1]"); çözümleme parantezsiz ister.
+                : InetAddress.getAllByName(stripBrackets(host));
         for (InetAddress address : addresses) {
             checkAddress(host, address);
         }
