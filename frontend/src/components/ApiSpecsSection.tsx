@@ -9,6 +9,20 @@ import {
   type ApiSpec,
 } from '../api/apiSpecs'
 
+// HTTP method'a göre rozet rengi. Sınıf adlarını burada TAM yazıyoruz ("badge-subtle-" + renk gibi
+// parça parça birleştirmiyoruz): Tailwind kodu düz metin olarak tarar ve yalnızca tam geçen sınıfları üretir.
+const methodColors: Record<string, string> = {
+  GET: 'badge-subtle-success',
+  POST: 'badge-subtle-primary',
+  PUT: 'badge-subtle-warning',
+  PATCH: 'badge-subtle-info',
+  DELETE: 'badge-subtle-danger',
+}
+
+function methodBadgeClass(method: string): string {
+  return methodColors[method] ?? 'badge-subtle-neutral'
+}
+
 // Proje detay sayfasındaki "API tanımları" bölümü: OpenAPI dosyası yükleme, yüklenenlerin listesi
 // ve seçilen tanımın endpoint'leri.
 //
@@ -81,90 +95,108 @@ export default function ApiSpecsSection({ projectId }: { projectId: number }) {
 
   return (
     <>
-      <h3>API tanımları</h3>
+      <div className="card mt-6 border-0">
+        <div className="card-body p-5">
+          <h2 className="card-title mb-4 text-lg">API tanımları</h2>
 
-      {error && <p className="error" role="alert">{error}</p>}
+          {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
 
-      <form onSubmit={handleUpload} className="card">
-        <label>
-          OpenAPI / Swagger dosyası (JSON veya YAML)
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".json,.yaml,.yml"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            required
-            className="wide"
-          />
-        </label>
-        <button type="submit" disabled={uploading || file === null}>
-          {uploading ? 'Yükleniyor…' : 'İçe aktar'}
-        </button>
-      </form>
+          <form onSubmit={handleUpload} className="mb-6 flex flex-wrap items-end gap-4">
+            <div className="form-field w-full sm:w-96">
+              <label htmlFor="specFile" className="form-label">OpenAPI / Swagger dosyası (JSON veya YAML)</label>
+              <input
+                id="specFile"
+                ref={fileInput}
+                type="file"
+                className="form-control"
+                accept=".json,.yaml,.yml"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                required
+              />
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={uploading || file === null}>
+              {uploading ? 'Yükleniyor…' : 'İçe aktar'}
+            </button>
+          </form>
 
-      {specs.length === 0 ? (
-        <p className="muted">Bu projeye henüz API tanımı yüklenmedi.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Başlık</th>
-              <th>Sürüm</th>
-              <th>Endpoint</th>
-              <th>Dosya</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {specs.map((spec) => (
-              <tr key={spec.id} className={spec.id === selectedId ? 'editing' : undefined}>
-                <td><strong>{spec.title}</strong></td>
-                <td>{spec.version ?? '—'}</td>
-                <td>{spec.endpointCount}</td>
-                <td className="muted">{spec.fileName ?? '—'}</td>
-                <td className="actions">
-                  <button
-                    className="secondary"
-                    onClick={() => setSelectedId(spec.id === selectedId ? null : spec.id)}
-                  >
-                    {spec.id === selectedId ? 'Gizle' : "Endpoint'ler"}
-                  </button>
-                  <button className="danger" onClick={() => handleDelete(spec)}>Sil</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+          {specs.length === 0 ? (
+            <p className="mb-0 text-muted">Bu projeye henüz API tanımı yüklenmedi.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table whitespace-nowrap">
+                <thead>
+                  <tr>
+                    <th scope="col" className="ps-0">Başlık</th>
+                    <th scope="col">Sürüm</th>
+                    <th scope="col">Endpoint</th>
+                    <th scope="col">Dosya</th>
+                    <th scope="col"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {specs.map((spec) => (
+                    <tr key={spec.id} className={spec.id === selectedId ? 'table-active' : undefined}>
+                      <td className="ps-0 font-semibold">{spec.title}</td>
+                      <td>{spec.version ?? '—'}</td>
+                      <td>{spec.endpointCount}</td>
+                      <td className="text-muted">{spec.fileName ?? '—'}</td>
+                      <td className="pe-0 text-end">
+                        <button
+                          className="btn btn-text-primary btn-sm"
+                          onClick={() => setSelectedId(spec.id === selectedId ? null : spec.id)}
+                        >
+                          {spec.id === selectedId ? 'Gizle' : "Endpoint'ler"}
+                        </button>
+                        <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(spec)}>
+                          Sil
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
 
       {selectedSpec && (
-        <>
-          <h3>{selectedSpec.title} — endpoint'ler</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Method</th>
-                <th>Path</th>
-                <th>Açıklama</th>
-                <th>Tag</th>
-              </tr>
-            </thead>
-            <tbody>
-              {endpoints.map((endpoint) => (
-                <tr key={endpoint.id} className={endpoint.deprecated ? 'deprecated' : undefined}>
-                  {/* Method'a göre renk: CSS'te .method-GET, .method-POST ... sınıfları var. */}
-                  <td><span className={`method method-${endpoint.httpMethod}`}>{endpoint.httpMethod}</span></td>
-                  <td>
-                    <code>{endpoint.path}</code>
-                    {endpoint.deprecated && <span className="muted"> (deprecated)</span>}
-                  </td>
-                  <td>{endpoint.summary ?? <span className="muted">{endpoint.operationId ?? '—'}</span>}</td>
-                  <td className="muted">{endpoint.tag ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
+        <div className="card mt-6 border-0">
+          <div className="card-body p-5">
+            <h2 className="card-title mb-4 text-lg">{selectedSpec.title} — endpoint'ler</h2>
+            <div className="overflow-x-auto">
+              <table className="table whitespace-nowrap">
+                <thead>
+                  <tr>
+                    <th scope="col" className="ps-0">Method</th>
+                    <th scope="col">Path</th>
+                    <th scope="col">Açıklama</th>
+                    <th scope="col">Tag</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {endpoints.map((endpoint) => (
+                    <tr key={endpoint.id} className={endpoint.deprecated ? 'deprecated' : undefined}>
+                      <td className="ps-0">
+                        <span className={`badge w-16 justify-center font-mono ${methodBadgeClass(endpoint.httpMethod)}`}>
+                          {endpoint.httpMethod}
+                        </span>
+                      </td>
+                      <td>
+                        <code>{endpoint.path}</code>
+                        {endpoint.deprecated && <span className="badge badge-subtle-neutral ms-2">deprecated</span>}
+                      </td>
+                      <td className="whitespace-normal">
+                        {endpoint.summary ?? <span className="text-muted">{endpoint.operationId ?? '—'}</span>}
+                      </td>
+                      <td className="text-muted">{endpoint.tag ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
     </>
   )

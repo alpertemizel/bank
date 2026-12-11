@@ -1,189 +1,44 @@
-/* Şimdilik sade, tek dosyalık stil. Bileşen kütüphanesi (ör. bir UI kit) ileride seçilecek. */
+/*
+ * Görünüm HumDash şablonundan (MIT lisanslı) alındı: Tailwind CSS + Hummingbird UI.
+ *
+ * - Tailwind: "flex", "gap-4", "text-sm" gibi küçük yardımcı sınıflarla stili doğrudan JSX'te yazarız.
+ * - Hummingbird: Tailwind'in üstüne "card", "btn", "table", "form-control" gibi hazır bileşen sınıfları ekler.
+ *   Sadece CSS'ini kullanıyoruz; menü açma/kapama gibi davranışları React state'iyle kendimiz yapıyoruz.
+ */
+@import 'tailwindcss';
+@import '@hummingbirdui/hummingbird';
+
+/* Koyu tema: <html> etiketinde "dark" sınıfı varsa dark:... sınıfları devreye girer (useTheme.ts ekler). */
+@custom-variant dark (&:where(.dark, .dark *), .dark);
+
+@theme {
+  --font-sans: 'Figtree Variable', ui-sans-serif, system-ui, sans-serif;
+  --topbar-height: --spacing(18);
+}
+
+/* Mobil menünün arka plan perdesi, yapışkan üst çubuğun altında kalmasın. */
+.offcanvas-backdrop {
+  @apply z-40;
+}
+
+/* ---------- Kenarlıklar: hepsi aynı yumuşak tonu kullansın (şablondan) ---------- */
 :root {
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
-  color: #1f2328;
-  background: #f6f8fa;
-  line-height: 1.5;
+  --input-border-color: var(--border-color-subtle);
+  --input-disabled-border-color: var(--border-color-subtle);
+  --hr-border-color: var(--border-color-subtle);
 }
-
-body {
-  margin: 0;
-}
-
-main {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 32px 24px;
-}
-
-h1 {
-  margin: 0 0 4px;
-  font-size: 1.6rem;
-}
-
-h2 {
-  margin: 0 0 16px;
-  font-size: 1.1rem;
-  color: #59636e;
-  font-weight: 500;
-}
-
 .card {
-  display: flex;
-  gap: 12px;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  padding: 16px;
-  margin-bottom: 24px;
-  background: #fff;
-  border: 1px solid #d1d9e0;
-  border-radius: 8px;
+  --card-border-color: var(--border-color-subtle);
+}
+.list-group {
+  --list-group-border-color: var(--border-color-subtle);
+}
+.offcanvas,
+.offcanvas-lg {
+  --offcanvas-border-color: var(--border-color-subtle);
 }
 
-label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 0.85rem;
-  color: #59636e;
-}
-
-input {
-  padding: 6px 10px;
-  font: inherit;
-  border: 1px solid #d1d9e0;
-  border-radius: 6px;
-  min-width: 220px;
-}
-
-button {
-  padding: 7px 14px;
-  font: inherit;
-  color: #fff;
-  background: #1f6feb;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-button.danger,
-button.secondary {
-  padding: 4px 10px;
-  background: transparent;
-  border: 1px solid #d1d9e0;
-}
-
-button.danger {
-  color: #cf222e;
-}
-
-button.secondary {
-  color: #1f2328;
-}
-
-form button.secondary {
-  padding: 7px 14px;
-}
-
-td.actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-
-tr.editing {
-  background: #ddf4ff;
-}
-
-input.wide {
-  min-width: 340px;
-}
-
-h3 {
-  margin: 24px 0 12px;
-  font-size: 1rem;
-}
-
-a {
-  color: #0969da;
-  text-decoration: none;
-}
-
-a:hover {
-  text-decoration: underline;
-}
-
-a.brand {
-  color: inherit;
-}
-
-a.brand:hover {
-  text-decoration: none;
-}
-
-code {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 0.9em;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: #fff;
-  border: 1px solid #d1d9e0;
-  border-radius: 8px;
-}
-
-th,
-td {
-  padding: 10px 12px;
-  text-align: left;
-  border-bottom: 1px solid #eaeef2;
-}
-
-th {
-  font-size: 0.85rem;
-  color: #59636e;
-  font-weight: 600;
-}
-
-.muted {
-  color: #818b98;
-}
-
-.error {
-  padding: 10px 14px;
-  color: #82071e;
-  background: #ffebe9;
-  border: 1px solid #ffcecb;
-  border-radius: 6px;
-}
-
-/* HTTP method etiketleri (API tanımları → endpoint listesi) */
-.method {
-  display: inline-block;
-  min-width: 56px;
-  padding: 2px 6px;
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 0.8rem;
-  font-weight: 600;
-  text-align: center;
-  color: #fff;
-  background: #59636e;
-  border-radius: 4px;
-}
-
-.method-GET { background: #1f883d; }
-.method-POST { background: #1f6feb; }
-.method-PUT { background: #9a6700; }
-.method-PATCH { background: #8250df; }
-.method-DELETE { background: #cf222e; }
-
+/* Kaldırılmış (deprecated) endpoint'lerin path'i üstü çizili görünür. */
 tr.deprecated code {
   text-decoration: line-through;
 }

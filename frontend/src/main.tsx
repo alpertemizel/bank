@@ -1,6 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
+// Yazı tipi npm paketinden geliyor (Google Fonts'tan değil): uygulama internete çıkmadan çalışsın.
+import '@fontsource-variable/figtree'
 import './index.css'
 import App from './App.tsx'
 

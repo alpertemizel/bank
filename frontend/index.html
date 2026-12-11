@@ -5,8 +5,17 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Demir TestHub</title>
+    <script>
+      // Kayıtlı (ya da işletim sisteminin) temasını sayfa çizilmeden ÖNCE uygula.
+      // React yüklenene kadar beklersek sayfa bir an açık renkte görünüp sonra kararır ("flash").
+      document.documentElement.classList.toggle(
+        'dark',
+        localStorage.theme === 'dark' ||
+          (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches),
+      )
+    </script>
   </head>
-  <body>
+  <body class="bg-muted dark:bg-default">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

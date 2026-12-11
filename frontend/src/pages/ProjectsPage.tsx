@@ -61,54 +61,85 @@ export default function ProjectsPage() {
 
   return (
     <>
-      <h2>Projeler</h2>
+      <h1 className="mb-6 text-2xl font-bold">Projeler</h1>
 
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
 
-      <form onSubmit={handleSubmit} className="card">
-        <label>
-          Proje adı
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required />
-        </label>
-        <label>
-          Açıklama
-          <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} />
-        </label>
-        <button type="submit" disabled={saving}>{saving ? 'Kaydediliyor…' : 'Proje ekle'}</button>
-      </form>
+      <div className="card mb-6 border-0">
+        <div className="card-body p-5">
+          <h2 className="card-title mb-4 text-lg">Yeni proje</h2>
+          <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-4">
+            <div className="form-field w-full sm:w-64">
+              <label htmlFor="projectName" className="form-label">Proje adı</label>
+              <input
+                id="projectName"
+                className="form-control"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={100}
+                required
+              />
+            </div>
+            <div className="form-field w-full sm:w-96">
+              <label htmlFor="projectDescription" className="form-label">Açıklama</label>
+              <input
+                id="projectDescription"
+                className="form-control"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={1000}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Kaydediliyor…' : 'Proje ekle'}
+            </button>
+          </form>
+        </div>
+      </div>
 
-      {loading ? (
-        <p>Yükleniyor…</p>
-      ) : projects.length === 0 ? (
-        <p className="muted">Henüz proje yok.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Ad</th>
-              <th>Açıklama</th>
-              <th>Oluşturulma</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {/* map: diziyi her eleman için bir satıra çevirir. key, React'in satırları ayırt etmesi için gerekir. */}
-            {projects.map((project) => (
-              <tr key={project.id}>
-                <td>
-                  {/* Link: sayfayı yeniden yüklemeden adresi değiştirir; React Router yeni sayfayı çizer. */}
-                  <Link to={`/projects/${project.id}`}>{project.name}</Link>
-                </td>
-                <td>{project.description ?? <span className="muted">—</span>}</td>
-                <td>{new Date(project.createdAt).toLocaleString('tr-TR')}</td>
-                <td className="actions">
-                  <button className="danger" onClick={() => handleDelete(project)}>Sil</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <div className="card border-0">
+        <div className="card-body p-5">
+          {loading ? (
+            <p className="mb-0 text-muted">Yükleniyor…</p>
+          ) : projects.length === 0 ? (
+            <p className="mb-0 text-muted">Henüz proje yok.</p>
+          ) : (
+            // overflow-x-auto: tablo dar ekrana sığmazsa sayfa yerine sadece tablo yana kayar.
+            <div className="overflow-x-auto">
+              <table className="table whitespace-nowrap">
+                <thead>
+                  <tr>
+                    <th scope="col" className="ps-0">Ad</th>
+                    <th scope="col">Açıklama</th>
+                    <th scope="col">Oluşturulma</th>
+                    <th scope="col"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {/* map: diziyi her eleman için bir satıra çevirir. key, React'in satırları ayırt etmesi için gerekir. */}
+                  {projects.map((project) => (
+                    <tr key={project.id}>
+                      <td className="ps-0">
+                        {/* Link: sayfayı yeniden yüklemeden adresi değiştirir; React Router yeni sayfayı çizer. */}
+                        <Link to={`/projects/${project.id}`} className="link link-primary link-hover font-medium">
+                          {project.name}
+                        </Link>
+                      </td>
+                      <td className="whitespace-normal">{project.description ?? <span className="text-muted">—</span>}</td>
+                      <td className="text-muted">{new Date(project.createdAt).toLocaleString('tr-TR')}</td>
+                      <td className="pe-0 text-end">
+                        <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(project)}>
+                          Sil
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
     </>
   )
 }

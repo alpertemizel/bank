@@ -1,24 +1,29 @@
 import { Link, Route, Routes } from 'react-router'
+import Layout from './layout/Layout'
 import ProjectDetailPage from './pages/ProjectDetailPage'
 import ProjectsPage from './pages/ProjectsPage'
 
-// Uygulamanın iskeleti: her sayfada görünen başlık + adrese göre değişen sayfa içeriği.
-//
 // <Routes> içindeki <Route>'lar "hangi adreste hangi sayfa?" tablosudur.
 // Backend'deki @GetMapping("/{id}") ile aynı fikir: ":projectId" adresteki değişken parçadır.
+//
+// İç içe route (nested route): dıştaki <Route element={<Layout />}> her sayfayı menü + üst çubukla sarar.
+// İçteki sayfalar Layout'taki <Outlet /> yerine çizilir.
 export default function App() {
   return (
-    <main>
-      <h1>
-        <Link to="/" className="brand">Demir TestHub</Link>
-      </h1>
-
-      <Routes>
+    <Routes>
+      <Route element={<Layout />}>
         <Route path="/" element={<ProjectsPage />} />
         <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
         {/* "*": yukarıdakilerin hiçbirine uymayan her adres. */}
-        <Route path="*" element={<p>Sayfa bulunamadı. <Link to="/">Projelere dön</Link></p>} />
-      </Routes>
-    </main>
+        <Route
+          path="*"
+          element={
+            <p>
+              Sayfa bulunamadı. <Link to="/" className="link link-primary">Projelere dön</Link>
+            </p>
+          }
+        />
+      </Route>
+    </Routes>
   )
 }
