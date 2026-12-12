@@ -1,0 +1,128 @@
+package com.demir.testhub.testcase;
+
+import com.demir.testhub.apispec.ApiEndpoint;
+import com.demir.testhub.apispec.ApiEndpointRepository;
+import com.demir.testhub.common.ConflictException;
+import com.demir.testhub.common.NotFoundException;
+import com.demir.testhub.outbound.HttpHeader;
+import com.demir.testhub.outbound.RequestRules;
+import com.demir.testhub.project.Project;
+import com.demir.testhub.project.ProjectRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+/**
+ * Test case iş kuralları:
+ * - Test her zaman var olan bir projeye bağlıdır (proje yoksa 404).
+ * - Bir projede aynı isimde iki test olamaz (409).
+ * - İstek, API Explorer ile aynı kurallardan geçer (RequestRules): geçerli method, '/' ile başlayan path,
+ *   path'teki her {degisken} için değer, geçerli başlıklar. GET/HEAD'de gövde olmaz.
+ * - Authorization/Cookie başlıkları kaydedilmez: sırlar düz metin saklanmasın, ortamda şifreli dursun.
+ * - Bağlanan endpoint aynı projenin olmalı (değilse 404).
+ * - Doğrulama ve değişken çekme kuralları kaydederken denetlenir (AssertionRules).
+ */
+@Service
+@Transactional
+public class TestCaseService {
+
+    private final TestCaseRepository testCaseRepository;
+    private final ProjectRepository projectRepository;
+    private final ApiEndpointRepository apiEndpointRepository;
+
+    public TestCaseService(TestCaseRepository testCaseRepository, ProjectRepository projectRepository,
+                           ApiEndpointRepository apiEndpointRepository) {
+        this.testCaseRepository = testCaseRepository;
+        this.projectRepository = projectRepository;
+        this.apiEndpointRepository = apiEndpointRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<TestCaseResponse> findAll(Long projectId) {
+        ensureProjectExists(projectId);
+        return testCaseRepository.findAllByProjectIdOrderByName(projectId).stream()
+                .map(TestCaseResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public TestCaseResponse findById(Long projectId, Long id) {
+        return TestCaseResponse.from(getTestCase(projectId, id));
+    }
+
+    public TestCaseResponse create(Long projectId, TestCaseRequest request) {
+        Project project = projectRepository.findById(projectId)
+                .orElseThrow(() -> new NotFoundException("Proje bulunamadı: " + projectId));
+        String name = request.name().trim();
+        if (testCaseRepository.existsByProjectIdAndName(projectId, name)) {
+            throw new ConflictException("Bu projede bu isimde bir test zaten var: " + name);
+        }
+        TestCase testCase = new TestCase(project);
+        apply(testCase, projectId, name, request);
+        return TestCaseResponse.from(testCaseRepository.save(testCase));
+    }
+
+    public TestCaseResponse update(Long projectId, Long id, TestCaseRequest request) {
+        TestCase testCase = getTestCase(projectId, id);
+        String name = request.name().trim();
+        if (testCaseRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
+            throw new ConflictException("Bu projede bu isimde bir test zaten var: " + name);
+        }
+        apply(testCase, projectId, name, request);
+        // saveAndFlush: updatedAt'in yanıtta güncel görünmesi için değişikliği hemen veritabanına yaz.
+        return TestCaseResponse.from(testCaseRepository.saveAndFlush(testCase));
+    }
+
+    public void delete(Long projectId, Long id) {
+        testCaseRepository.delete(getTestCase(projectId, id));
+    }
+
+    /** İsteği doğrulayıp entity'ye yazar. create ve update aynı kuralları kullansın diye tek yerde. */
+    private void apply(TestCase testCase, Long projectId, String name, TestCaseRequest request) {
+        String method = RequestRules.normalizeMethod(request.method());
+        String path = RequestRules.normalizePath(request.path());
+        List<HttpHeader> headers = RequestRules.normalizeHeaders(request.headers());
+        // "Authorization: Bearer {{accessToken}}" kaydedilebilir: düz metin sır yok, token çalıştırırken
+        // değişkenden gelir. Sabit değerli kimlik başlıkları yine reddedilir.
+        RequestRules.rejectSecretHeaders(headers.stream().filter(h -> !Variables.isPlaceholderOnly(h.value())).toList());
+
+        testCase.setName(name);
+        testCase.setDescription(blankToNull(request.description()));
+        testCase.setApiEndpoint(findEndpoint(projectId, request.apiEndpointId()));
+        testCase.setHttpMethod(method);
+        testCase.setPath(path);
+        // Yalnızca path'te geçen değişkenler saklanır; eksik olan varsa 400.
+        testCase.setPathParams(RequestRules.pathVariables(path, request.pathParams()));
+        testCase.setQueryParams(RequestRules.normalizeQueryParams(request.queryParams()));
+        testCase.setHeaders(headers);
+        testCase.setBody(RequestRules.normalizeBody(method, request.body()));
+        testCase.setAssertions(AssertionRules.normalizeAssertions(request.assertions()));
+        testCase.setExtractions(AssertionRules.normalizeExtractions(request.extractions()));
+    }
+
+    private ApiEndpoint findEndpoint(Long projectId, Long endpointId) {
+        if (endpointId == null) {
+            return null;
+        }
+        return apiEndpointRepository.findByIdAndApiSpecProjectId(endpointId, projectId)
+                .orElseThrow(() -> new NotFoundException("Endpoint bulunamadı: " + endpointId));
+    }
+
+    private void ensureProjectExists(Long projectId) {
+        if (!projectRepository.existsById(projectId)) {
+            throw new NotFoundException("Proje bulunamadı: " + projectId);
+        }
+    }
+
+    /** Test bu projeye ait değilse de "bulunamadı" sayılır. Test motoru da kullanacak. */
+    public TestCase getTestCase(Long projectId, Long id) {
+        ensureProjectExists(projectId);
+        return testCaseRepository.findByIdAndProjectId(id, projectId)
+                .orElseThrow(() -> new NotFoundException("Test bulunamadı: " + id));
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+}

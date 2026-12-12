@@ -85,6 +85,13 @@
             <artifactId>httpclient5</artifactId>
         </dependency>
 
+        <!-- JSONPath: yanıt gövdesinden "$.data.paymentId" gibi ifadelerle değer okumak için
+             (doğrulamalar ve değişken çekme). Sürümü Spring Boot yönetir. -->
+        <dependency>
+            <groupId>com.jayway.jsonpath</groupId>
+            <artifactId>json-path</artifactId>
+        </dependency>
+
         <!-- ===== Test ===== -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

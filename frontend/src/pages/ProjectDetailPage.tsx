@@ -11,9 +11,11 @@ import {
   type Environment,
 } from '../api/environments'
 import { getProject, type Project } from '../api/projects'
+import { listTestCases, type TestCase } from '../api/testCases'
 import ApiSpecsSection from '../components/ApiSpecsSection'
 import CredentialForm, { authTypeLabels } from '../components/CredentialForm'
-import ExplorerSection from '../components/ExplorerSection'
+import ExplorerSection, { type ExplorerSeed } from '../components/ExplorerSection'
+import TestCasesSection from '../components/TestCasesSection'
 
 // "/projects/:projectId" sayfası: projenin bilgileri ve ortamları (DEV, TEST, UAT...).
 //
@@ -28,6 +30,7 @@ export default function ProjectDetailPage() {
 
   const [project, setProject] = useState<Project | null>(null)
   const [environments, setEnvironments] = useState<Environment[]>([])
+  const [testCases, setTestCases] = useState<TestCase[]>([])
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -43,20 +46,24 @@ export default function ProjectDetailPage() {
   // Listeden o ortamı bul. Liste yenilenince form da güncel ortam bilgisini görür.
   const credentialEnv = environments.find((env) => env.id === credentialEnvId) ?? null
 
-  // API Explorer'a "Dene" ile aktarılan endpoint. version her tıklamada artar; Explorer'ın key'i olarak
-  // kullanıyoruz, böylece aynı endpoint'e tekrar basılsa bile Explorer formu sıfırdan kurulur.
-  const [tryRequest, setTryRequest] = useState<{ endpoint: ApiEndpoint; version: number } | null>(null)
+  // API Explorer'a "Dene" (endpoint) ya da "Aç" (kayıtlı test) ile aktarılan istek. version her tıklamada
+  // artar; Explorer'ın key'i olarak kullanıyoruz, böylece aynı öğeye tekrar basılsa bile form sıfırdan kurulur.
+  const [explorerSeed, setExplorerSeed] = useState<ExplorerSeed & { version: number }>({ version: 0 })
   // useRef ile Explorer kartının DOM elemanına erişip "Dene"ye basılınca oraya kaydırıyoruz.
   const explorerRef = useRef<HTMLDivElement>(null)
 
-  function handleTryEndpoint(endpoint: ApiEndpoint) {
-    setTryRequest({ endpoint, version: (tryRequest?.version ?? 0) + 1 })
+  function openInExplorer(seed: ExplorerSeed) {
+    setExplorerSeed({ ...seed, version: explorerSeed.version + 1 })
     // setTimeout(…, 0): React yeni Explorer'ı ekrana çizdikten sonra kaydır.
     setTimeout(() => explorerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
   }
 
   async function refreshEnvironments() {
     setEnvironments(await listEnvironments(projectId))
+  }
+
+  async function refreshTestCases() {
+    setTestCases(await listTestCases(projectId))
   }
 
   // Sayfa açıldığında ve adresteki projectId değiştiğinde çalışır.
@@ -66,12 +73,14 @@ export default function ProjectDetailPage() {
       try {
         // Promise.all: iki isteği AYNI ANDA gönderir, ikisi de bitince devam eder.
         // Sırayla await etseydik ikincisi birincinin bitmesini boşuna beklerdi.
-        const [loadedProject, loadedEnvironments] = await Promise.all([
+        const [loadedProject, loadedEnvironments, loadedTestCases] = await Promise.all([
           getProject(projectId),
           listEnvironments(projectId),
+          listTestCases(projectId),
         ])
         setProject(loadedProject)
         setEnvironments(loadedEnvironments)
+        setTestCases(loadedTestCases)
         setError(null)
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) {
@@ -264,15 +273,24 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
-      <ApiSpecsSection projectId={projectId} onTryEndpoint={handleTryEndpoint} />
+      <ApiSpecsSection projectId={projectId} onTryEndpoint={(endpoint: ApiEndpoint) => openInExplorer({ endpoint })} />
+
+      <TestCasesSection
+        projectId={projectId}
+        environments={environments}
+        testCases={testCases}
+        onOpen={(testCase) => openInExplorer({ testCase })}
+        onChanged={refreshTestCases}
+      />
 
       <div ref={explorerRef}>
         <ExplorerSection
-          key={tryRequest?.version ?? 0}
+          key={explorerSeed.version}
           projectId={projectId}
           environments={environments}
-          initialMethod={tryRequest?.endpoint.httpMethod}
-          initialPath={tryRequest?.endpoint.path}
+          seed={explorerSeed}
+          // Hata olursa sessizce geç: kayıt zaten başarılı, liste bir sonraki açılışta güncellenir.
+          onTestCaseSaved={() => void refreshTestCases().catch(() => {})}
         />
       </div>
     </>

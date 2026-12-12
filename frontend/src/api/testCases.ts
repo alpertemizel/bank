@@ -1,0 +1,117 @@
+// Backend'deki /api/projects/{projectId}/test-cases uç noktalarıyla konuşan fonksiyonlar.
+import { request } from './client'
+import type { ExplorerResponse, NameValue } from './explorer'
+
+// Backend'deki AssertionType / AssertionOperator enum'ları. TypeScript'te "birleşim tipi" (union):
+// değişken yalnızca bu metinlerden biri olabilir; yanlış yazarsak derleme hatası verir.
+export type AssertionType = 'STATUS' | 'RESPONSE_TIME' | 'HEADER' | 'JSON_PATH' | 'BODY'
+export type AssertionOperator =
+  | 'EQUALS'
+  | 'NOT_EQUALS'
+  | 'CONTAINS'
+  | 'NOT_CONTAINS'
+  | 'EXISTS'
+  | 'NOT_EXISTS'
+  | 'LESS_THAN'
+  | 'GREATER_THAN'
+  | 'MATCHES'
+
+// Doğrulama: "yanıtta şu olmalı". target: HEADER'da başlık adı, JSON_PATH'te "$.data.status" gibi yol.
+export type Assertion = {
+  type: AssertionType
+  target: string | null
+  operator: AssertionOperator
+  expected: string | null
+}
+
+export type ExtractionSource = 'JSON_PATH' | 'HEADER'
+
+// Yanıttan değer çekip değişkene yazma: sonraki isteklerde {{variable}} olarak kullanılır.
+export type Extraction = {
+  variable: string
+  source: ExtractionSource
+  expression: string
+}
+
+// Backend'deki TestCaseRequest record'unun karşılığı. İstek alanları ExplorerRequest ile aynı;
+// fark: ortam yok (çalıştırırken seçilir), ad/açıklama ve isteğe bağlı endpoint bağlantısı var.
+export type TestCaseRequest = {
+  name: string
+  description: string | null
+  apiEndpointId: number | null
+  method: string
+  path: string
+  pathParams: Record<string, string>
+  queryParams: NameValue[]
+  headers: NameValue[]
+  body: string | null
+  assertions: Assertion[]
+  extractions: Extraction[]
+}
+
+// Backend'deki TestCaseResponse. "&": TestCaseRequest'in tüm alanları + aşağıdakiler (tip birleştirme).
+export type TestCase = TestCaseRequest & {
+  id: number
+  projectId: number
+  createdAt: string
+  updatedAt: string
+}
+
+// Çalıştırma sonucu (backend'deki TestRunResponse). Değerler backend'de maskelenmiş gelir.
+export type AssertionResult = Assertion & {
+  passed: boolean
+  actual: string | null
+  message: string | null
+}
+
+export type ExtractionResult = Extraction & {
+  passed: boolean
+  value: string | null
+  message: string | null
+}
+
+export type TestRunResponse = {
+  testCaseId: number
+  testCaseName: string
+  environmentId: number
+  environmentName: string
+  startedAt: string
+  passed: boolean
+  // İstek hiç gönderilemediyse nedeni (tanımsız değişken, bağlantı hatası...); o zaman exchange null.
+  error: string | null
+  exchange: ExplorerResponse | null
+  assertions: AssertionResult[]
+  extractions: ExtractionResult[]
+}
+
+function basePath(projectId: number): string {
+  return `/api/projects/${projectId}/test-cases`
+}
+
+export function listTestCases(projectId: number): Promise<TestCase[]> {
+  return request<TestCase[]>(basePath(projectId))
+}
+
+export function createTestCase(projectId: number, body: TestCaseRequest): Promise<TestCase> {
+  return request<TestCase>(basePath(projectId), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function updateTestCase(projectId: number, id: number, body: TestCaseRequest): Promise<TestCase> {
+  return request<TestCase>(`${basePath(projectId)}/${id}`, { method: 'PUT', body: JSON.stringify(body) })
+}
+
+export function deleteTestCase(projectId: number, id: number): Promise<void> {
+  return request<void>(`${basePath(projectId)}/${id}`, { method: 'DELETE' })
+}
+
+export function runTestCase(
+  projectId: number,
+  id: number,
+  environmentId: number,
+  variables: Record<string, string>,
+): Promise<TestRunResponse> {
+  return request<TestRunResponse>(`${basePath(projectId)}/${id}/run`, {
+    method: 'POST',
+    body: JSON.stringify({ environmentId, variables }),
+  })
+}

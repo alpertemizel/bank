@@ -1,6 +1,7 @@
 package com.demir.testhub.explorer;
 
 import com.demir.testhub.outbound.HttpHeader;
+import com.demir.testhub.outbound.QueryParam;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -63,8 +64,5 @@ public record ExplorerRequest(
     @Override
     public String toString() {
         return "ExplorerRequest[environmentId=" + environmentId + ", method=" + method + ", path=" + path + "]";
-    }
-
-    public record QueryParam(String name, String value) {
     }
 }

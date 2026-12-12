@@ -1,0 +1,191 @@
+package com.demir.testhub.testrun;
+
+import com.demir.testhub.common.BadRequestException;
+import com.demir.testhub.common.UpstreamException;
+import com.demir.testhub.environment.Environment;
+import com.demir.testhub.execution.ExchangeView;
+import com.demir.testhub.execution.Execution;
+import com.demir.testhub.execution.RequestExecutor;
+import com.demir.testhub.execution.RequestSpec;
+import com.demir.testhub.execution.SecretMasker;
+import com.demir.testhub.outbound.HttpHeader;
+import com.demir.testhub.outbound.QueryParam;
+import com.demir.testhub.testcase.Assertion;
+import com.demir.testhub.testcase.Extraction;
+import com.demir.testhub.testcase.TestCaseResponse;
+import com.demir.testhub.testcase.Variables;
+import com.demir.testhub.testrun.ResponseInspector.Actual;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Test motoru: bir test case'i bir ortamda çalıştırır.
+ *
+ * 1. {{degisken}} yerlerini doldur. Tanımsız değişken varsa istek gönderilmez, test başarısız.
+ * 2. İsteği gönder (RequestExecutor: SSRF, kimlik bilgisi, süre/boyut sınırları).
+ * 3. Yanıttan değişkenleri çek. Çekilen değerler sonuçla birlikte döner; senaryolarda (4. hafta)
+ *    bir sonraki adıma aktarılacak.
+ * 4. Doğrulamaları uygula (beklenen değerde {{degisken}} kullanılabilir, çekilenler dahil).
+ *
+ * İstek gönderilemezse (izinsiz adres, bağlantı hatası, zaman aşımı) bu bir HTTP hatası değil,
+ * testin başarısız sonucudur: bir suite'te tek testin hatası diğerlerini durdurmamalı.
+ */
+@Component
+public class TestRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(TestRunner.class);
+
+    // Adı bunlardan birini içeren değişkenlerin değeri ekranda hiç gösterilmez, metin içinde de maskelenir.
+    private static final Pattern SECRET_NAME =
+            Pattern.compile("(?i)(token|password|passwd|secret|api_?key|credential|cvv)");
+    // Ekrana dönen gerçek değerlerin üst sınırı; büyük gövdenin tamamı zaten "exchange" içinde.
+    private static final int MAX_ACTUAL_LENGTH = 1000;
+
+    private final RequestExecutor requestExecutor;
+
+    public TestRunner(RequestExecutor requestExecutor) {
+        this.requestExecutor = requestExecutor;
+    }
+
+    /**
+     * @param response  ekrana/API'ye dönecek maskeli sonuç
+     * @param variables çalıştırma sonrası tüm değişkenler (girilenler + çekilenler), MASKESİZ; yalnızca backend içinde
+     */
+    public record Outcome(TestRunResponse response, Map<String, String> variables) {
+    }
+
+    public Outcome run(TestCaseResponse testCase, Environment environment, Map<String, String> inputVariables) {
+        Instant startedAt = Instant.now();
+        Map<String, String> variables = new LinkedHashMap<>(inputVariables);
+
+        // 1. Değişkenleri doldur
+        Set<String> missing = new LinkedHashSet<>();
+        RequestSpec spec = new RequestSpec(
+                testCase.method(),
+                testCase.path(),
+                resolveMap(testCase.pathParams(), variables, missing),
+                testCase.queryParams().stream()
+                        .map(q -> new QueryParam(q.name(), Variables.resolve(q.value(), variables, missing)))
+                        .toList(),
+                testCase.headers().stream()
+                        .map(h -> new HttpHeader(h.name(), Variables.resolve(h.value(), variables, missing)))
+                        .toList(),
+                Variables.resolve(testCase.body(), variables, missing));
+        if (!missing.isEmpty()) {
+            return failed(testCase, environment, startedAt, variables,
+                    "Tanımsız değişken: " + String.join(", ", missing));
+        }
+
+        // 2. Gönder
+        Execution execution;
+        try {
+            execution = requestExecutor.execute(environment, spec, secretValues(variables));
+        } catch (BadRequestException | UpstreamException e) {
+            return failed(testCase, environment, startedAt, variables, e.getMessage());
+        }
+        ResponseInspector inspector = new ResponseInspector(execution);
+
+        // 3. Değişken çekme. Doğrulamalardan önce: çekilen bir token (ör. accessToken) maskeleyiciye
+        //    eklensin, yanıt gövdesinde ve doğrulama sonuçlarında da görünmesin.
+        List<Actual> extractedValues = new ArrayList<>();
+        for (Extraction extraction : testCase.extractions()) {
+            Actual actual = switch (extraction.source()) {
+                case JSON_PATH -> inspector.jsonPath(extraction.expression());
+                case HEADER -> inspector.header(extraction.expression());
+            };
+            extractedValues.add(actual);
+            if (actual.present()) {
+                variables.put(extraction.variable(), actual.value());
+            }
+        }
+        SecretMasker masker = execution.masker().withSecrets(secretValues(variables));
+        List<ExtractionResult> extractionResults = new ArrayList<>();
+        for (int i = 0; i < extractedValues.size(); i++) {
+            Extraction extraction = testCase.extractions().get(i);
+            Actual actual = extractedValues.get(i);
+            extractionResults.add(actual.present()
+                    ? new ExtractionResult(extraction.variable(), extraction.source(), extraction.expression(),
+                            true, displayValue(extraction.variable(), actual.value(), masker), null)
+                    : new ExtractionResult(extraction.variable(), extraction.source(), extraction.expression(),
+                            false, null, actual.problem() != null ? actual.problem() : "Yanıtta bulunamadı"));
+        }
+
+        // 4. Doğrulamalar
+        List<AssertionResult> assertionResults = new ArrayList<>();
+        for (Assertion assertion : testCase.assertions()) {
+            assertionResults.add(evaluate(assertion, inspector, variables, masker));
+        }
+
+        boolean passed = assertionResults.stream().allMatch(AssertionResult::passed)
+                && extractionResults.stream().allMatch(ExtractionResult::passed);
+        log.info("Test çalıştı: '{}' ortam={} -> {} ({} doğrulama)", testCase.name(), environment.getName(),
+                passed ? "GEÇTİ" : "KALDI", assertionResults.size());
+
+        TestRunResponse response = new TestRunResponse(testCase.id(), testCase.name(), environment.getId(),
+                environment.getName(), startedAt, passed, null, ExchangeView.from(execution, masker),
+                assertionResults, extractionResults);
+        return new Outcome(response, variables);
+    }
+
+    private static AssertionResult evaluate(Assertion assertion, ResponseInspector inspector,
+                                            Map<String, String> variables, SecretMasker masker) {
+        Set<String> missing = new LinkedHashSet<>();
+        String expected = Variables.resolve(assertion.expected(), variables, missing);
+        if (!missing.isEmpty()) {
+            return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(),
+                    masker.maskText(expected), false, null, "Tanımsız değişken: " + String.join(", ", missing));
+        }
+        AssertionEvaluator.Outcome outcome = AssertionEvaluator.evaluate(assertion, expected, inspector);
+        return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(),
+                masker.maskText(expected), outcome.passed(), shorten(masker.maskText(outcome.actual())),
+                outcome.message());
+    }
+
+    private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt,
+                           Map<String, String> variables, String error) {
+        log.info("Test çalıştırılamadı: '{}' ortam={} -> {}", testCase.name(), environment.getName(), error);
+        TestRunResponse response = new TestRunResponse(testCase.id(), testCase.name(), environment.getId(),
+                environment.getName(), startedAt, false, error, null, List.of(), List.of());
+        return new Outcome(response, variables);
+    }
+
+    private static Map<String, String> resolveMap(Map<String, String> values, Map<String, String> variables,
+                                                  Set<String> missing) {
+        Map<String, String> result = new HashMap<>();
+        values.forEach((name, value) -> result.put(name, Variables.resolve(value, variables, missing)));
+        return result;
+    }
+
+    private static List<String> secretValues(Map<String, String> variables) {
+        return variables.entrySet().stream()
+                .filter(e -> isSecretName(e.getKey()) && e.getValue() != null)
+                .map(Map.Entry::getValue)
+                .toList();
+    }
+
+    static boolean isSecretName(String name) {
+        return SECRET_NAME.matcher(name).find();
+    }
+
+    private static String displayValue(String variable, String value, SecretMasker masker) {
+        return isSecretName(variable) ? SecretMasker.MASK : shorten(masker.maskText(value));
+    }
+
+    private static String shorten(String value) {
+        if (value == null || value.length() <= MAX_ACTUAL_LENGTH) {
+            return value;
+        }
+        return value.substring(0, MAX_ACTUAL_LENGTH) + "… (" + value.length() + " karakter)";
+    }
+}

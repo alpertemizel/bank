@@ -1,0 +1,92 @@
+package com.demir.testhub.testcase;
+
+import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * {{degisken}} yer tutucularını (placeholder) değerleriyle değiştirir.
+ *
+ * Değişkenler test case'in değer alanlarında kullanılabilir: path parametresi değeri, query değeri,
+ * başlık değeri, gövde ve doğrulamanın beklenen değeri. Path şablonunun kendisinde değil
+ * ({paymentId} zaten path parametresi).
+ *
+ * Değerler çalıştırma anında gelir: kullanıcının girdiği değişkenler ya da önceki adımlardan
+ * çekilen (extraction) değerler. Bir de her seferinde yeni değer üreten hazır değişkenler var;
+ * sentetik test verisi için (ör. her ödemede farklı idempotency anahtarı):
+ *   {{$uuid}}          rastgele UUID
+ *   {{$timestamp}}     şu anki zaman, epoch milisaniye
+ *   {{$isoTimestamp}}  şu anki zaman, ISO-8601 (2026-12-12T10:15:30Z)
+ *   {{$randomInt}}     0–999999 arası rastgele sayı
+ */
+public final class Variables {
+
+    /** Değişken adı kuralı: harf veya _ ile başlar; harf, rakam, _ içerir. */
+    public static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
+
+    // {{ ad }} — kenarlardaki boşluklara izin var. "$" ile başlayanlar hazır değişkenler.
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{\\s*(\\$?[A-Za-z_][A-Za-z0-9_]*)\\s*}}");
+
+    // Değeri yalnızca bir değişkenden oluşan başlık: "{{token}}" veya "Bearer {{token}}".
+    private static final Pattern PLACEHOLDER_ONLY = Pattern.compile("^\\s*([A-Za-z]+\\s+)?" + PLACEHOLDER.pattern() + "\\s*$");
+
+    private Variables() {
+    }
+
+    /** Metindeki tüm {{...}} yerlerini doldurur. Tanımsız olanlar "missing" kümesine eklenir, metinde aynen kalır. */
+    public static String resolve(String text, Map<String, String> values, Set<String> missing) {
+        if (text == null || !text.contains("{{")) {
+            return text;
+        }
+        Matcher matcher = PLACEHOLDER.matcher(text);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            String name = matcher.group(1);
+            String value = name.startsWith("$") ? builtIn(name) : values.get(name);
+            if (value == null) {
+                missing.add(name);
+                value = matcher.group();
+            }
+            // quoteReplacement: değerdeki "$" ve "\" karakterleri regex'te özel anlam taşımasın.
+            matcher.appendReplacement(result, Matcher.quoteReplacement(value));
+        }
+        matcher.appendTail(result);
+        return result.toString();
+    }
+
+    /** Metinde geçen değişken adları, ör. "{{a}}-{{b}}" → [a, b]. */
+    public static Set<String> namesIn(String text) {
+        Set<String> names = new LinkedHashSet<>();
+        if (text != null) {
+            Matcher matcher = PLACEHOLDER.matcher(text);
+            while (matcher.find()) {
+                names.add(matcher.group(1));
+            }
+        }
+        return names;
+    }
+
+    /**
+     * Değer sabit bir sır değil, yalnızca değişken mi? Ör. "Bearer {{accessToken}}".
+     * Böyle bir Authorization başlığı kaydedilebilir: düz metin sır içermiyor, token çalıştırırken
+     * önceki adımdan (ör. POST /auth/token) gelir.
+     */
+    public static boolean isPlaceholderOnly(String value) {
+        return value != null && PLACEHOLDER_ONLY.matcher(value).matches();
+    }
+
+    private static String builtIn(String name) {
+        return switch (name) {
+            case "$uuid" -> UUID.randomUUID().toString();
+            case "$timestamp" -> String.valueOf(System.currentTimeMillis());
+            case "$isoTimestamp" -> Instant.now().toString();
+            case "$randomInt" -> String.valueOf(ThreadLocalRandom.current().nextInt(1_000_000));
+            default -> null; // bilinmeyen hazır değişken → tanımsız sayılır
+        };
+    }
+}

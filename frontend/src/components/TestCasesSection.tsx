@@ -1,0 +1,170 @@
+import { Play } from 'lucide-react'
+import { useState } from 'react'
+import { errorMessage } from '../api/client'
+import type { Environment } from '../api/environments'
+import type { NameValue } from '../api/explorer'
+import { deleteTestCase, runTestCase, type TestCase, type TestRunResponse } from '../api/testCases'
+import KeyValueEditor from './KeyValueEditor'
+import TestRunResult from './TestRunResult'
+import { methodBadgeClass } from './methodBadge'
+
+type Props = {
+  projectId: number
+  environments: Environment[]
+  // Liste sayfada tutuluyor (ProjectDetailPage): Explorer'da kaydedilen test buraya da yansısın diye.
+  testCases: TestCase[]
+  onOpen: (testCase: TestCase) => void
+  onChanged: () => Promise<void>
+}
+
+// Projenin kayıtlı testleri. Yeni test API Explorer'daki "Test olarak kaydet" ile eklenir;
+// "Aç" testi Explorer'a yükler (istek, doğrulamalar ve değişkenler orada düzenlenir),
+// "Çalıştır" testi seçili ortamda çalıştırıp doğrulama sonuçlarını gösterir.
+export default function TestCasesSection({ projectId, environments, testCases, onOpen, onChanged }: Props) {
+  const [error, setError] = useState<string | null>(null)
+  const [environmentId, setEnvironmentId] = useState<number | null>(null)
+  // Testlerdeki {{değişken}} yerlerine konacak değerler. Ör. customerId = CUST-001 (sentetik veri).
+  const [variables, setVariables] = useState<NameValue[]>([])
+  // Hangi test çalışıyor (düğmeyi kilitlemek için) ve her testin son sonucu (listede rozet olarak).
+  const [runningId, setRunningId] = useState<number | null>(null)
+  const [lastResults, setLastResults] = useState<Record<number, TestRunResponse>>({})
+  const [shownResultId, setShownResultId] = useState<number | null>(null)
+
+  const environment = environments.find((env) => env.id === environmentId) ?? environments[0] ?? null
+  const shownResult = shownResultId === null ? null : lastResults[shownResultId] ?? null
+
+  async function handleRun(testCase: TestCase) {
+    if (environment === null) return
+    setRunningId(testCase.id)
+    setError(null)
+    try {
+      const values = Object.fromEntries(
+        variables.filter((v) => v.name.trim() !== '').map((v) => [v.name.trim(), v.value]),
+      )
+      const result = await runTestCase(projectId, testCase.id, environment.id, values)
+      // Fonksiyon biçimli güncelleme (prev => ...): en güncel state'in üzerine ekler.
+      setLastResults((prev) => ({ ...prev, [testCase.id]: result }))
+      setShownResultId(testCase.id)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setRunningId(null)
+    }
+  }
+
+  async function handleDelete(testCase: TestCase) {
+    if (!confirm(`"${testCase.name}" testi silinsin mi?`)) {
+      return
+    }
+    try {
+      await deleteTestCase(projectId, testCase.id)
+      if (shownResultId === testCase.id) setShownResultId(null)
+      await onChanged()
+      setError(null)
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }
+
+  return (
+    <div className="card mt-6 border-0">
+      <div className="card-body p-5">
+        <h2 className="card-title mb-4 text-lg">Testler</h2>
+
+        {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
+
+        {testCases.length === 0 ? (
+          <p className="mb-0 text-muted">
+            Henüz test yok. API Explorer'da bir istek hazırlayıp "Test olarak kaydet"e basın.
+          </p>
+        ) : (
+          <>
+            {environments.length === 0 ? (
+              <p className="mb-4 text-sm text-muted">Testleri çalıştırmak için önce bir ortam ekleyin.</p>
+            ) : (
+              <div className="mb-4 grid gap-6 lg:grid-cols-[12rem_1fr]">
+                <div className="form-field">
+                  <label htmlFor="runEnv" className="form-label">Çalıştırılacak ortam</label>
+                  <select
+                    id="runEnv"
+                    className="form-select"
+                    value={environment?.id ?? ''}
+                    onChange={(e) => setEnvironmentId(Number(e.target.value))}
+                  >
+                    {environments.map((env) => (
+                      <option key={env.id} value={env.id}>{env.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <span className="form-label">Değişkenler</span>
+                  <KeyValueEditor rows={variables} onChange={setVariables} namePlaceholder="ad" valuePlaceholder="değer" />
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="table whitespace-nowrap">
+                <thead>
+                  <tr>
+                    <th scope="col" className="ps-0">Ad</th>
+                    <th scope="col">İstek</th>
+                    <th scope="col">Doğrulama</th>
+                    <th scope="col">Son sonuç</th>
+                    <th scope="col"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {testCases.map((testCase) => {
+                    const last = lastResults[testCase.id]
+                    return (
+                      <tr key={testCase.id} className={testCase.id === shownResultId ? 'table-active' : undefined}>
+                        <td className="ps-0 font-semibold">{testCase.name}</td>
+                        <td>
+                          <span className={`badge me-2 font-mono ${methodBadgeClass(testCase.method)}`}>{testCase.method}</span>
+                          <code>{testCase.path}</code>
+                        </td>
+                        <td className="text-muted">{testCase.assertions.length}</td>
+                        <td>
+                          {last ? (
+                            <button
+                              type="button"
+                              className={`badge ${last.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}
+                              onClick={() => setShownResultId(testCase.id)}
+                              title="Sonucu göster"
+                            >
+                              {last.passed ? 'GEÇTİ' : 'KALDI'} · {last.environmentName}
+                            </button>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td className="pe-0 text-end">
+                          <button
+                            className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
+                            onClick={() => handleRun(testCase)}
+                            disabled={environment === null || runningId !== null}
+                          >
+                            <Play size={14} /> {runningId === testCase.id ? 'Çalışıyor…' : 'Çalıştır'}
+                          </button>
+                          <button className="btn btn-text-primary btn-sm" onClick={() => onOpen(testCase)}>
+                            Aç
+                          </button>
+                          <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(testCase)}>
+                            Sil
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {shownResult && <TestRunResult result={shownResult} />}
+      </div>
+    </div>
+  )
+}

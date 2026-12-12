@@ -1,7 +1,8 @@
-package com.demir.testhub.explorer;
+package com.demir.testhub.execution;
 
 import com.demir.testhub.outbound.HttpHeader;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -14,15 +15,16 @@ import java.util.stream.Collectors;
  *
  * İki kural:
  * 1. Adı hassas olan başlıkların (Authorization, Cookie, X-API-Key...) değeri tamamen "****" olur.
- * 2. Ortamın sırrı (token/şifre) metnin herhangi bir yerinde geçerse "****" ile değiştirilir.
+ * 2. Ortamın sırrı (token/şifre) ve token gibi görünen test değişkenleri metnin herhangi bir yerinde
+ *    geçerse "****" ile değiştirilir.
  *    Bazı test servisleri gelen isteği aynen geri döner ("echo"); sır bu yolla ekrana sızmasın.
  *
  * Bu, kimlik bilgisi sızıntısına karşı. Yanıttaki kart numarası (PAN) / CVV maskelemesi ayrı bir iş:
  * test geçmişi saklanmaya başladığında (4. hafta) eklenecek.
  */
-class SecretMasker {
+public class SecretMasker {
 
-    static final String MASK = "****";
+    public static final String MASK = "****";
 
     private static final Set<String> SENSITIVE_HEADERS = Set.of(
             "authorization", "proxy-authorization", "cookie", "set-cookie",
@@ -38,27 +40,47 @@ class SecretMasker {
     /**
      * @param extraSensitiveHeader ortamın API_KEY başlık adı gibi ek hassas başlık (null olabilir)
      */
-    SecretMasker(String extraSensitiveHeader, Collection<String> secrets) {
+    public SecretMasker(String extraSensitiveHeader, Collection<String> secrets) {
         Set<String> names = new HashSet<>(SENSITIVE_HEADERS);
         if (extraSensitiveHeader != null) {
             names.add(extraSensitiveHeader.toLowerCase(Locale.ROOT));
         }
         this.sensitiveHeaders = Set.copyOf(names);
-        // Uzun sırları önce değiştir: biri diğerini içeriyorsa (Base64 vs şifre) parça parça bozulmasın.
-        this.secrets = secrets.stream()
+        this.secrets = sortedSecrets(secrets);
+    }
+
+    private SecretMasker(Set<String> sensitiveHeaders, List<String> secrets) {
+        this.sensitiveHeaders = sensitiveHeaders;
+        this.secrets = secrets;
+    }
+
+    /**
+     * Aynı kurallar + ek sırlar. Ör. test yanıtından çekilen bir access token: yanıt gövdesinde de
+     * görünmesin diye gövde maskelenmeden önce eklenir. Mevcut nesne değişmez, yenisi döner.
+     */
+    public SecretMasker withSecrets(Collection<String> moreSecrets) {
+        List<String> all = new ArrayList<>(secrets);
+        all.addAll(moreSecrets);
+        return new SecretMasker(sensitiveHeaders, sortedSecrets(all));
+    }
+
+    // Uzun sırları önce değiştir: biri diğerini içeriyorsa (Base64 vs şifre) parça parça bozulmasın.
+    private static List<String> sortedSecrets(Collection<String> secrets) {
+        return secrets.stream()
                 .filter(s -> s != null && s.length() >= MIN_SECRET_LENGTH_TO_REPLACE)
+                .distinct()
                 .sorted((a, b) -> b.length() - a.length())
                 .collect(Collectors.toList());
     }
 
-    List<HttpHeader> maskHeaders(List<HttpHeader> headers) {
+    public List<HttpHeader> maskHeaders(List<HttpHeader> headers) {
         return headers.stream()
                 .map(h -> new HttpHeader(h.name(),
                         sensitiveHeaders.contains(h.name().toLowerCase(Locale.ROOT)) ? MASK : maskText(h.value())))
                 .toList();
     }
 
-    String maskText(String text) {
+    public String maskText(String text) {
         if (text == null) {
             return null;
         }

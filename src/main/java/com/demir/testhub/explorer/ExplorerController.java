@@ -1,5 +1,6 @@
 package com.demir.testhub.explorer;
 
+import com.demir.testhub.execution.ExchangeView;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,7 +28,7 @@ public class ExplorerController {
     }
 
     @PostMapping("/send")
-    public ExplorerResponse send(@PathVariable Long projectId, @Valid @RequestBody ExplorerRequest request) {
+    public ExchangeView send(@PathVariable Long projectId, @Valid @RequestBody ExplorerRequest request) {
         return explorerService.send(projectId, request);
     }
 }
