@@ -15,6 +15,7 @@ import { listTestCases, type TestCase } from '../api/testCases'
 import ApiSpecsSection from '../components/ApiSpecsSection'
 import CredentialForm, { authTypeLabels } from '../components/CredentialForm'
 import ExplorerSection, { type ExplorerSeed } from '../components/ExplorerSection'
+import RunHistorySection from '../components/RunHistorySection'
 import ScenariosSection from '../components/ScenariosSection'
 import TestSuitesSection from '../components/TestSuitesSection'
 import TestCasesSection from '../components/TestCasesSection'
@@ -53,6 +54,10 @@ export default function ProjectDetailPage() {
   const [explorerSeed, setExplorerSeed] = useState<ExplorerSeed & { version: number }>({ version: 0 })
   // useRef ile Explorer kartının DOM elemanına erişip "Dene"ye basılınca oraya kaydırıyoruz.
   const explorerRef = useRef<HTMLDivElement>(null)
+
+  // Her test/senaryo/takım çalıştırmasında artar; geçmiş bölümü bunu görünce listesini yeniler.
+  const [runCount, setRunCount] = useState(0)
+  const handleRan = () => setRunCount((c) => c + 1)
 
   function openInExplorer(seed: ExplorerSeed) {
     setExplorerSeed({ ...seed, version: explorerSeed.version + 1 })
@@ -283,11 +288,14 @@ export default function ProjectDetailPage() {
         testCases={testCases}
         onOpen={(testCase) => openInExplorer({ testCase })}
         onChanged={refreshTestCases}
+        onRan={handleRan}
       />
 
-      <ScenariosSection projectId={projectId} environments={environments} testCases={testCases} />
+      <ScenariosSection projectId={projectId} environments={environments} testCases={testCases} onRan={handleRan} />
 
-      <TestSuitesSection projectId={projectId} environments={environments} testCases={testCases} />
+      <TestSuitesSection projectId={projectId} environments={environments} testCases={testCases} onRan={handleRan} />
+
+      <RunHistorySection projectId={projectId} refreshKey={runCount} />
 
       <div ref={explorerRef}>
         <ExplorerSection

@@ -2,6 +2,9 @@ package com.demir.testhub.scenario;
 
 import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentService;
+import com.demir.testhub.history.NewRun;
+import com.demir.testhub.history.RunHistoryService;
+import com.demir.testhub.history.RunKind;
 import com.demir.testhub.scenario.ScenarioRunResponse.StepResult;
 import com.demir.testhub.scenario.ScenarioRunResponse.StepStatus;
 import com.demir.testhub.testcase.TestCaseResponse;
@@ -39,12 +42,14 @@ public class ScenarioRunService {
     private final ScenarioService scenarioService;
     private final EnvironmentService environmentService;
     private final TestRunner testRunner;
+    private final RunHistoryService runHistoryService;
 
     public ScenarioRunService(ScenarioService scenarioService, EnvironmentService environmentService,
-                              TestRunner testRunner) {
+                              TestRunner testRunner, RunHistoryService runHistoryService) {
         this.scenarioService = scenarioService;
         this.environmentService = environmentService;
         this.testRunner = testRunner;
+        this.runHistoryService = runHistoryService;
     }
 
     public ScenarioRunResponse run(Long projectId, Long scenarioId, TestRunRequest request) {
@@ -84,7 +89,11 @@ public class ScenarioRunService {
         ScenarioResponse scenario = loaded.scenario();
         log.info("Senaryo çalıştı: '{}' ortam={} -> {} ({}/{} adım, {} ms)", scenario.name(), environment.getName(),
                 passed ? "GEÇTİ" : "KALDI", passedSteps, steps.size(), durationMs);
-        return new ScenarioRunResponse(scenario.id(), scenario.name(), environment.getId(), environment.getName(),
-                startedAt, durationMs, passed, passedSteps, steps.size(), results);
+        ScenarioRunResponse response = new ScenarioRunResponse(scenario.id(), scenario.name(), environment.getId(),
+                environment.getName(), startedAt, durationMs, passed, passedSteps, steps.size(), results);
+        runHistoryService.record(new NewRun(projectId, RunKind.SCENARIO, scenario.id(), scenario.name(),
+                environment.getId(), environment.getName(), startedAt, durationMs, passed, passedSteps, steps.size(),
+                response));
+        return response;
     }
 }

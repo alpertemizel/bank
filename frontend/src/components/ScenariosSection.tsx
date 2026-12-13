@@ -22,13 +22,15 @@ type Props = {
   environments: Environment[]
   // Adım olarak seçilebilecek testler (sayfadaki liste; Explorer'da yeni test kaydedilince güncellenir).
   testCases: TestCase[]
+  // Bir çalıştırma bitince (geçmiş listesi yenilensin diye).
+  onRan: () => void
 }
 
 // Senaryolar: testleri sıraya dizip tek seferde çalıştırma. Bir adımın yanıtından çekilen değişken
 // (accessToken, paymentId...) sonraki adımlarda {{ad}} ile kullanılır. Bir adım kalırsa senaryo durur.
 //
 // Form, ortam formundaki gibi tek: editingId === null → yeni senaryo, sayı → o senaryoyu düzenliyor.
-export default function ScenariosSection({ projectId, environments, testCases }: Props) {
+export default function ScenariosSection({ projectId, environments, testCases, onRan }: Props) {
   const [scenarios, setScenarios] = useState<Scenario[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -149,6 +151,7 @@ export default function ScenariosSection({ projectId, environments, testCases }:
       const result = await runScenario(projectId, scenario.id, environment.id, values)
       setLastResults((prev) => ({ ...prev, [scenario.id]: result }))
       setShownResultId(scenario.id)
+      onRan()
     } catch (e) {
       setError(errorMessage(e))
     } finally {

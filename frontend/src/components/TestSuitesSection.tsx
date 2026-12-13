@@ -22,12 +22,14 @@ type Props = {
   environments: Environment[]
   // Takıma eklenebilecek testler (sayfadaki liste).
   testCases: TestCase[]
+  // Bir çalıştırma bitince (geçmiş listesi yenilensin diye).
+  onRan: () => void
 }
 
 // Test takımları: birbirinden bağımsız testleri tek tıkla toplu çalıştırma (ör. regresyon taraması).
 // Senaryodan farkı: testler arasında değişken aktarılmaz, bir testin kalması diğerlerini durdurmaz.
 // Yapı ScenariosSection ile aynı: editingId === null → yeni takım, sayı → o takımı düzenliyor.
-export default function TestSuitesSection({ projectId, environments, testCases }: Props) {
+export default function TestSuitesSection({ projectId, environments, testCases, onRan }: Props) {
   const [suites, setSuites] = useState<TestSuite[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -151,6 +153,7 @@ export default function TestSuitesSection({ projectId, environments, testCases }
       const result = await runTestSuite(projectId, suite.id, environment.id, values)
       setLastResults((prev) => ({ ...prev, [suite.id]: result }))
       setShownResultId(suite.id)
+      onRan()
     } catch (e) {
       setError(errorMessage(e))
     } finally {

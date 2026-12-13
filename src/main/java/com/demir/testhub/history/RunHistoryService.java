@@ -1,0 +1,96 @@
+package com.demir.testhub.history;
+
+import com.demir.testhub.common.BadRequestException;
+import com.demir.testhub.common.NotFoundException;
+import com.demir.testhub.project.ProjectRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Çalıştırma geçmişi: kaydetme ve okuma.
+ *
+ * Kaydetme, dış istekler BİTTİKTEN sonra çağrılır; transaction yalnızca tek bir INSERT sürer
+ * (çalıştırma servisleri bilerek @Transactional değil, bkz. RequestExecutor).
+ */
+@Service
+public class RunHistoryService {
+
+    public static final int DEFAULT_PAGE_SIZE = 20;
+    public static final int MAX_PAGE_SIZE = 100;
+
+    // En yeni önce. startedAt eşitse (aynı milisaniye) id ile sıra yine kararlı kalsın.
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Order.desc("startedAt"), Sort.Order.desc("id"));
+
+    private final RunRecordRepository runRecordRepository;
+    private final ProjectRepository projectRepository;
+    // Spring Boot'un HTTP yanıtları için kullandığı JSON çeviricisi. Aynısını kullanıyoruz ki saklanan
+    // JSON, ekrana dönen JSON'la birebir aynı biçimde olsun (tarih biçimi, alan adları...).
+    private final JsonMapper jsonMapper;
+
+    public RunHistoryService(RunRecordRepository runRecordRepository, ProjectRepository projectRepository,
+                             JsonMapper jsonMapper) {
+        this.runRecordRepository = runRecordRepository;
+        this.projectRepository = projectRepository;
+        this.jsonMapper = jsonMapper;
+    }
+
+    @Transactional
+    public Long record(NewRun run) {
+        // getReferenceById: projeyi veritabanından OKUMAZ, yalnızca kimliğini taşıyan bir "vekil" nesne verir.
+        // Yabancı anahtarı yazmak için bu yeterli; gereksiz bir SELECT atılmaz.
+        RunRecord record = new RunRecord(projectRepository.getReferenceById(run.projectId()), run.kind(),
+                run.targetId(), run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(),
+                run.durationMs(), run.passed(), run.passedCount(), run.totalCount(),
+                jsonMapper.writeValueAsString(run.result()));
+        return runRecordRepository.save(record).getId();
+    }
+
+    /**
+     * @param kind     null: tüm türler
+     * @param targetId belirli bir test/senaryo/takımın geçmişi; kind de verilmeli (id'ler türler arasında çakışır)
+     */
+    @Transactional(readOnly = true)
+    public RunPageResponse list(Long projectId, RunKind kind, Long targetId, int page, int size) {
+        requireProject(projectId);
+        if (targetId != null && kind == null) {
+            throw new BadRequestException("targetId ile birlikte kind de verilmeli (TEST, SCENARIO ya da SUITE)");
+        }
+        if (page < 0) {
+            throw new BadRequestException("Sayfa numarası 0 ya da daha büyük olmalı");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BadRequestException("Sayfa boyutu 1 ile " + MAX_PAGE_SIZE + " arasında olmalı");
+        }
+
+        Pageable pageable = PageRequest.of(page, size, NEWEST_FIRST);
+        Page<RunRecord> records;
+        if (kind == null) {
+            records = runRecordRepository.findAllByProjectId(projectId, pageable);
+        } else if (targetId == null) {
+            records = runRecordRepository.findAllByProjectIdAndKind(projectId, kind, pageable);
+        } else {
+            records = runRecordRepository.findAllByProjectIdAndKindAndTargetId(projectId, kind, targetId, pageable);
+        }
+        return new RunPageResponse(records.map(RunSummaryResponse::from).getContent(), page, size,
+                records.getTotalElements(), records.getTotalPages());
+    }
+
+    @Transactional(readOnly = true)
+    public RunDetailResponse findById(Long projectId, Long id) {
+        requireProject(projectId);
+        RunRecord record = runRecordRepository.findByIdAndProjectId(id, projectId)
+                .orElseThrow(() -> new NotFoundException("Çalıştırma kaydı bulunamadı: " + id));
+        return new RunDetailResponse(RunSummaryResponse.from(record), record.getResult());
+    }
+
+    private void requireProject(Long projectId) {
+        if (!projectRepository.existsById(projectId)) {
+            throw new NotFoundException("Proje bulunamadı: " + projectId);
+        }
+    }
+}

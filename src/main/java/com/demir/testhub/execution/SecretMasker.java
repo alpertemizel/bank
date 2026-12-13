@@ -13,14 +13,14 @@ import java.util.stream.Collectors;
 /**
  * Ekrana gidecek başlıkları ve gövdeyi maskeler.
  *
- * İki kural:
+ * Üç kural:
  * 1. Adı hassas olan başlıkların (Authorization, Cookie, X-API-Key...) değeri tamamen "****" olur.
  * 2. Ortamın sırrı (token/şifre) ve token gibi görünen test değişkenleri metnin herhangi bir yerinde
  *    geçerse "****" ile değiştirilir.
  *    Bazı test servisleri gelen isteği aynen geri döner ("echo"); sır bu yolla ekrana sızmasın.
  *
- * Bu, kimlik bilgisi sızıntısına karşı. Yanıttaki kart numarası (PAN) / CVV maskelemesi ayrı bir iş:
- * test geçmişi saklanmaya başladığında (4. hafta) eklenecek.
+ * 3. Kart numarası (PAN) ve CVV maskelenir (bkz. CardDataMasker). Ekrana giden ve çalıştırma geçmişine
+ *    yazılan her metin buradan geçtiği için veritabanında da maskesiz kart verisi durmaz.
  */
 public class SecretMasker {
 
@@ -88,6 +88,6 @@ public class SecretMasker {
         for (String secret : secrets) {
             result = result.replace(secret, MASK);
         }
-        return result;
+        return CardDataMasker.mask(result);
     }
 }

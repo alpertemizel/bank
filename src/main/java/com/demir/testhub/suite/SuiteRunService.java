@@ -2,6 +2,9 @@ package com.demir.testhub.suite;
 
 import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentService;
+import com.demir.testhub.history.NewRun;
+import com.demir.testhub.history.RunHistoryService;
+import com.demir.testhub.history.RunKind;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.Variables;
 import com.demir.testhub.testrun.TestRunRequest;
@@ -35,12 +38,14 @@ public class SuiteRunService {
     private final TestSuiteService testSuiteService;
     private final EnvironmentService environmentService;
     private final TestRunner testRunner;
+    private final RunHistoryService runHistoryService;
 
     public SuiteRunService(TestSuiteService testSuiteService, EnvironmentService environmentService,
-                           TestRunner testRunner) {
+                           TestRunner testRunner, RunHistoryService runHistoryService) {
         this.testSuiteService = testSuiteService;
         this.environmentService = environmentService;
         this.testRunner = testRunner;
+        this.runHistoryService = runHistoryService;
     }
 
     public SuiteRunResponse run(Long projectId, Long suiteId, TestRunRequest request) {
@@ -67,7 +72,10 @@ public class SuiteRunService {
         TestSuiteResponse suite = loaded.suite();
         log.info("Takım çalıştı: '{}' ortam={} -> {} ({}/{} test, {} ms)", suite.name(), environment.getName(),
                 passed ? "GEÇTİ" : "KALDI", passedTests, total, durationMs);
-        return new SuiteRunResponse(suite.id(), suite.name(), environment.getId(), environment.getName(),
-                startedAt, durationMs, passed, passedTests, total, results);
+        SuiteRunResponse response = new SuiteRunResponse(suite.id(), suite.name(), environment.getId(),
+                environment.getName(), startedAt, durationMs, passed, passedTests, total, results);
+        runHistoryService.record(new NewRun(projectId, RunKind.SUITE, suite.id(), suite.name(), environment.getId(),
+                environment.getName(), startedAt, durationMs, passed, passedTests, total, response));
+        return response;
     }
 }

@@ -15,12 +15,14 @@ type Props = {
   testCases: TestCase[]
   onOpen: (testCase: TestCase) => void
   onChanged: () => Promise<void>
+  // Bir çalıştırma bitince (geçmiş listesi yenilensin diye).
+  onRan: () => void
 }
 
 // Projenin kayıtlı testleri. Yeni test API Explorer'daki "Test olarak kaydet" ile eklenir;
 // "Aç" testi Explorer'a yükler (istek, doğrulamalar ve değişkenler orada düzenlenir),
 // "Çalıştır" testi seçili ortamda çalıştırıp doğrulama sonuçlarını gösterir.
-export default function TestCasesSection({ projectId, environments, testCases, onOpen, onChanged }: Props) {
+export default function TestCasesSection({ projectId, environments, testCases, onOpen, onChanged, onRan }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [environmentId, setEnvironmentId] = useState<number | null>(null)
   // Testlerdeki {{değişken}} yerlerine konacak değerler. Ör. customerId = CUST-001 (sentetik veri).
@@ -45,6 +47,7 @@ export default function TestCasesSection({ projectId, environments, testCases, o
       // Fonksiyon biçimli güncelleme (prev => ...): en güncel state'in üzerine ekler.
       setLastResults((prev) => ({ ...prev, [testCase.id]: result }))
       setShownResultId(testCase.id)
+      onRan()
     } catch (e) {
       setError(errorMessage(e))
     } finally {
