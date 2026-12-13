@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
  * - Authorization/Cookie başlıkları kaydedilmez: sırlar düz metin saklanmasın, ortamda şifreli dursun.
  * - Bağlanan endpoint aynı projenin olmalı (değilse 404).
  * - Doğrulama ve değişken çekme kuralları kaydederken denetlenir (AssertionRules).
+ * - Senaryoda ya da takımda kullanılan test silinemez (409).
  */
 @Service
 @Transactional
@@ -94,6 +95,10 @@ public class TestCaseService {
         // Senaryoda kullanılan test silinirse senaryo sessizce bir adım kaybederdi (bkz. V6__scenario.sql).
         if (testCaseRepository.isUsedInScenario(id)) {
             throw new ConflictException("Bu test bir senaryoda kullanılıyor. Önce senaryodan çıkarın.");
+        }
+        // Takım için de aynı kural (bkz. V7__test_suite.sql).
+        if (testCaseRepository.isUsedInSuite(id)) {
+            throw new ConflictException("Bu test bir takımda kullanılıyor. Önce takımdan çıkarın.");
         }
         testCaseRepository.delete(testCase);
     }

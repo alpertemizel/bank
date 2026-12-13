@@ -23,6 +23,10 @@ public interface TestCaseRepository extends JpaRepository<TestCase, Long> {
     @Query(value = "SELECT EXISTS (SELECT 1 FROM scenario_step WHERE test_case_id = :id)", nativeQuery = true)
     boolean isUsedInScenario(@Param("id") Long id);
 
+    // test_suite_item de TestSuite'in @ElementCollection tablosu.
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM test_suite_item WHERE test_case_id = :id)", nativeQuery = true)
+    boolean isUsedInSuite(@Param("id") Long id);
+
     boolean existsByProjectIdAndName(Long projectId, String name);
 
     boolean existsByProjectIdAndNameAndIdNot(Long projectId, String name, Long id);
