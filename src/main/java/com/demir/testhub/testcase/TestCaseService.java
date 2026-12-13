@@ -11,7 +11,11 @@ import com.demir.testhub.project.ProjectRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Test case iş kuralları:
@@ -46,6 +50,17 @@ public class TestCaseService {
                 .toList();
     }
 
+    /**
+     * Verilen id'lerdeki testleri "id → test" eşlemesi olarak döner (senaryo adımları için).
+     * Başka projenin ya da var olmayan id'ler sonuçta yer almaz; bunu kontrol etmek çağıranın işi.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, TestCaseResponse> findAllByIds(Long projectId, Collection<Long> ids) {
+        return testCaseRepository.findAllByProjectIdAndIdIn(projectId, ids).stream()
+                .map(TestCaseResponse::from)
+                .collect(Collectors.toMap(TestCaseResponse::id, Function.identity()));
+    }
+
     @Transactional(readOnly = true)
     public TestCaseResponse findById(Long projectId, Long id) {
         return TestCaseResponse.from(getTestCase(projectId, id));
@@ -75,7 +90,12 @@ public class TestCaseService {
     }
 
     public void delete(Long projectId, Long id) {
-        testCaseRepository.delete(getTestCase(projectId, id));
+        TestCase testCase = getTestCase(projectId, id);
+        // Senaryoda kullanılan test silinirse senaryo sessizce bir adım kaybederdi (bkz. V6__scenario.sql).
+        if (testCaseRepository.isUsedInScenario(id)) {
+            throw new ConflictException("Bu test bir senaryoda kullanılıyor. Önce senaryodan çıkarın.");
+        }
+        testCaseRepository.delete(testCase);
     }
 
     /** İsteği doğrulayıp entity'ye yazar. create ve update aynı kuralları kullansın diye tek yerde. */

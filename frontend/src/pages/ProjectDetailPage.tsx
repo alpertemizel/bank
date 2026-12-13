@@ -15,6 +15,7 @@ import { listTestCases, type TestCase } from '../api/testCases'
 import ApiSpecsSection from '../components/ApiSpecsSection'
 import CredentialForm, { authTypeLabels } from '../components/CredentialForm'
 import ExplorerSection, { type ExplorerSeed } from '../components/ExplorerSection'
+import ScenariosSection from '../components/ScenariosSection'
 import TestCasesSection from '../components/TestCasesSection'
 
 // "/projects/:projectId" sayfası: projenin bilgileri ve ortamları (DEV, TEST, UAT...).
@@ -282,6 +283,8 @@ export default function ProjectDetailPage() {
         onOpen={(testCase) => openInExplorer({ testCase })}
         onChanged={refreshTestCases}
       />
+
+      <ScenariosSection projectId={projectId} environments={environments} testCases={testCases} />
 
       <div ref={explorerRef}>
         <ExplorerSection

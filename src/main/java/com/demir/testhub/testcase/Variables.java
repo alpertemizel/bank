@@ -1,5 +1,7 @@
 package com.demir.testhub.testcase;
 
+import com.demir.testhub.common.BadRequestException;
+
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -36,6 +38,24 @@ public final class Variables {
     private static final Pattern PLACEHOLDER_ONLY = Pattern.compile("^\\s*([A-Za-z]+\\s+)?" + PLACEHOLDER.pattern() + "\\s*$");
 
     private Variables() {
+    }
+
+    /**
+     * Kullanıcının çalıştırırken girdiği değişkenleri denetler (tek test ve senaryo çalıştırma ortak).
+     * Geçersiz ad, boş ya da çok uzun değer → 400.
+     */
+    public static void checkInput(Map<String, String> variables) {
+        variables.forEach((name, value) -> {
+            if (name == null || !NAME.matcher(name).matches()) {
+                throw new BadRequestException("Geçersiz değişken adı: '" + name + "'");
+            }
+            if (value == null) {
+                throw new BadRequestException("Değişkenin değeri boş olamaz: " + name);
+            }
+            if (value.length() > 10_000) {
+                throw new BadRequestException("Değişken değeri en fazla 10.000 karakter olabilir: " + name);
+            }
+        });
     }
 
     /** Metindeki tüm {{...}} yerlerini doldurur. Tanımsız olanlar "missing" kümesine eklenir, metinde aynen kalır. */
