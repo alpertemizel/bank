@@ -2,6 +2,7 @@ import {
   ChartColumn,
   FlaskConical,
   FolderKanban,
+  LayoutDashboard,
   ListChecks,
   Play,
   Settings,
@@ -9,16 +10,19 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { NavLink } from 'react-router'
+import { NavLink, useLocation } from 'react-router'
 
 // Sol menü. Şablondaki sidebar.hbs'nin React hali.
 //
 // Menü öğeleri bir dizi olarak tanımlı; JSX'te .map() ile çiziliyor (Handlebars'taki {{#each}} karşılığı).
 // "to" alanı olmayan öğeler henüz yazılmamış ekranlar: tıklanamaz, soluk görünür.
-type NavItem = { name: string; icon: LucideIcon; to?: string }
+// match: öğe hangi adreslerde seçili görünsün (verilmezse NavLink'in kendi kuralı: adres "to" ile başlıyorsa).
+type NavItem = { name: string; icon: LucideIcon; to?: string; match?: (pathname: string) => boolean }
 
 const mainNav: NavItem[] = [
-  { name: 'Projeler', icon: FolderKanban, to: '/' },
+  { name: 'Dashboard', icon: LayoutDashboard, to: '/dashboard' },
+  // "/" her adresin başı olduğu için kendi kuralı var: ana sayfa ve proje detayı (/projects/3).
+  { name: 'Projeler', icon: FolderKanban, to: '/', match: (p) => p === '/' || p.startsWith('/projects/') },
   { name: 'Test senaryoları', icon: ListChecks },
   { name: 'Koşumlar', icon: Play },
   { name: 'Raporlar', icon: ChartColumn },
@@ -59,20 +63,20 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
 }
 
 function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate: () => void }) {
+  const { pathname } = useLocation()
   return (
     <div className="list-group gap-1 bg-transparent">
-      {items.map(({ name, icon: Icon, to }) =>
+      {items.map(({ name, icon: Icon, to, match }) =>
         to ? (
           // NavLink: Link'in, "şu an bu adresteyim" bilgisini bilen hali. className'e fonksiyon verirsek
-          // isActive değerine göre farklı sınıf döndürebiliriz. "/" her adresin başı olduğu için
-          // proje detayındayken (/projects/3) de "Projeler" seçili görünür; burada istediğimiz de bu.
+          // isActive değerine göre farklı sınıf döndürebiliriz. Öğenin kendi "match" kuralı varsa o geçerli.
           <NavLink
             key={name}
             to={to}
             onClick={onNavigate}
             className={({ isActive }) =>
               `list-group-item list-group-item-action flex items-center gap-3 rounded-lg border-0 py-2.5 text-sm ${
-                isActive ? 'active font-medium hover:bg-primary-lighter' : 'text-muted'
+                (match ? match(pathname) : isActive) ? 'active font-medium hover:bg-primary-lighter' : 'text-muted'
               }`
             }
           >

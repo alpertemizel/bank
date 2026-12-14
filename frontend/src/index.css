@@ -42,3 +42,39 @@
 tr.deprecated code {
   text-decoration: line-through;
 }
+
+/* ---------- Grafik renkleri (dashboard) ----------
+ * Renkler rolüne göre adlandırılır; grafik kodu hex değil bu adları kullanır. Koyu tema kendi tonlarını
+ * seçer (otomatik ters çevirme değil): aynı renk ailesinin koyu zemine uygun adımları.
+ * - good / critical: durum renkleri (geçti / kaldı). Yalnızca durum için; asla "2. seri" olarak kullanılmaz.
+ * - series-1 / series-2: ayrı serilerin kimliği (ortalama / p95 yanıt süresi). Sıra sabit.
+ * Renk körlüğü ve kontrast kontrolü dataviz doğrulayıcısıyla yapıldı (series-2 açık temada 3:1'in altında;
+ * bu yüzden her grafiğin bir de tablo görünümü var).
+ */
+:root {
+  --viz-surface: #ffffff;
+  --viz-good: #0aac23;
+  --viz-critical: #dc3c3d;
+  --viz-warning: #fbb315;
+  --viz-neutral: #c2c2c2;
+  --viz-neutral-ink: #0b0b0b; /* gri blok üzerindeki yazı */
+  --viz-series-1: #257de0;
+  --viz-series-2: #f47230;
+  --viz-grid: #e7e7e7;
+  --viz-axis: #c2c2c2;
+  --viz-text-secondary: #666666;
+}
+.dark {
+  --viz-neutral: #5c5c5c;
+  --viz-neutral-ink: #ffffff;
+  --viz-series-1: #338ced;
+  --viz-series-2: #e76624;
+  --viz-grid: #303030;
+  --viz-axis: #474747;
+  --viz-text-secondary: #9c9c9c;
+}
+/* Grafikler kartın içinde: "yüzey boşluğu" ve nokta halkaları kartın kendi arka plan rengini kullansın.
+ * (--card-bg .card üzerinde tanımlı; :root'ta okunamaz, bu yüzden burada.) */
+.card {
+  --viz-surface: var(--card-bg);
+}
