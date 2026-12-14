@@ -17,6 +17,7 @@ import CredentialForm, { authTypeLabels } from '../components/CredentialForm'
 import ExplorerSection, { type ExplorerSeed } from '../components/ExplorerSection'
 import RunHistorySection from '../components/RunHistorySection'
 import ScenariosSection from '../components/ScenariosSection'
+import SchedulesSection from '../components/SchedulesSection'
 import TestSuitesSection from '../components/TestSuitesSection'
 import TestCasesSection from '../components/TestCasesSection'
 
@@ -294,6 +295,8 @@ export default function ProjectDetailPage() {
       <ScenariosSection projectId={projectId} environments={environments} testCases={testCases} onRan={handleRan} />
 
       <TestSuitesSection projectId={projectId} environments={environments} testCases={testCases} onRan={handleRan} />
+
+      <SchedulesSection projectId={projectId} environments={environments} />
 
       <RunHistorySection projectId={projectId} refreshKey={runCount} />
 

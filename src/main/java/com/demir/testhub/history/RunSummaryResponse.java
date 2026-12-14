@@ -6,6 +6,7 @@ import java.time.Instant;
  * Geçmiş listesindeki bir satır: sonucun ayrıntısı (istek/yanıt) olmadan özet.
  *
  * @param environmentId ortam silindiyse null; adı environmentName'de kalır
+ * @param trigger       elle mi çalıştırıldı, zamanlayıcı mı başlattı
  */
 public record RunSummaryResponse(
         Long id,
@@ -18,12 +19,13 @@ public record RunSummaryResponse(
         long durationMs,
         boolean passed,
         int passedCount,
-        int totalCount
+        int totalCount,
+        RunTrigger trigger
 ) {
 
     static RunSummaryResponse from(RunRecord record) {
         return new RunSummaryResponse(record.getId(), record.getKind(), record.getTargetId(), record.getTargetName(),
                 record.getEnvironmentId(), record.getEnvironmentName(), record.getStartedAt(), record.getDurationMs(),
-                record.isPassed(), record.getPassedCount(), record.getTotalCount());
+                record.isPassed(), record.getPassedCount(), record.getTotalCount(), record.getTrigger());
     }
 }

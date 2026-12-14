@@ -26,6 +26,7 @@ import java.util.Set;
  * - Bir projede aynı isimde iki takım olamaz (409).
  * - Her test aynı projenin olmalı (değilse 404) ve takımda bir kez geçmeli (değilse 400).
  * - Takımda kullanılan test silinemez (TestCaseService.delete → 409).
+ * - Bir zamanlamada kullanılan takım silinemez (409).
  */
 @Service
 @Transactional
@@ -107,6 +108,10 @@ public class TestSuiteService {
 
     public void delete(Long projectId, Long id) {
         TestSuite suite = getSuite(projectId, id);
+        // Zamanlamanın takımı sessizce kaybolmasın: kullanıcı önce zamanlamayı silmeli (bkz. V13__run_schedule.sql).
+        if (testSuiteRepository.isUsedInSchedule(id)) {
+            throw new ConflictException("Bu takım bir zamanlamada kullanılıyor. Önce zamanlamayı silin.");
+        }
         testSuiteRepository.delete(suite);
         auditService.record(projectId, AuditAction.DELETE, AuditTargetType.TEST_SUITE, id, suite.getName(), null);
     }

@@ -54,14 +54,21 @@ public class RunHistoryService {
         RunRecord record = new RunRecord(projectRepository.getReferenceById(run.projectId()), run.kind(),
                 run.targetId(), run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(),
                 run.durationMs(), run.passed(), run.passedCount(), run.totalCount(),
-                jsonMapper.writeValueAsString(run.result()));
+                jsonMapper.writeValueAsString(run.result()), run.trigger());
         Long id = runRecordRepository.save(record).getId();
         // Her kayıtlı çalıştırma denetim kaydına da düşer, aynı transaction'da. Ayrıntılı sonuç burada
         // değil geçmişte (run_record); denetim kaydı yalnızca "kim, neyi, hangi ortamda çalıştırdı" der.
         String outcome = run.passed() ? "GEÇTİ" : "KALDI";
-        auditService.record(run.projectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(), run.targetName(),
-                "Ortam: " + run.environmentName() + "; " + outcome + " (" + run.passedCount() + "/" + run.totalCount()
-                        + "); çalıştırma #" + id);
+        String details = "Ortam: " + run.environmentName() + "; " + outcome + " (" + run.passedCount() + "/"
+                + run.totalCount() + "); çalıştırma #" + id;
+        if (run.trigger() == RunTrigger.SCHEDULE) {
+            // Zamanlayıcının başlattığı çalıştırmada ortada bir kullanıcı yok; işlemi yapan "sistem".
+            auditService.recordSystem(run.projectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(),
+                    run.targetName(), "Zamanlanmış; " + details);
+        } else {
+            auditService.record(run.projectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(),
+                    run.targetName(), details);
+        }
         return id;
     }
 

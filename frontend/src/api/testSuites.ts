@@ -43,6 +43,8 @@ export type SuiteRunResponse = {
   // Sınır yüzünden erken durduysa nedeni. Eski geçmiş kayıtlarında alan hiç yok, bu yüzden "?" (isteğe bağlı).
   stopReason?: string | null
   results: TestRunResponse[]
+  // Geçmişteki kaydın numarası. Yalnızca çalıştırma yanıtında dolu; geçmişten okunan sonuçta null/yok.
+  runId?: number | null
 }
 
 function basePath(projectId: number): string {

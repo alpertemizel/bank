@@ -18,6 +18,13 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+  # @Scheduled görevlerini çalıştıran iş parçacığı sayısı. Varsayılan 1: uzun süren bir zamanlanmış takım
+  # (dakikalar) gece temizliğini bekletirdi. 2 ile ikisi birbirini beklemez.
+  task:
+    scheduling:
+      pool:
+        size: 2
+
   # Dosya yükleme sınırları (OpenAPI import). Varsayılan 1MB, büyük API tanımları için az.
   # Sınır aşılırsa Spring isteği 413 (Payload Too Large) ile reddeder.
   servlet:
@@ -57,6 +64,13 @@ testhub:
   history:
     retention: 90d              # bundan eski çalıştırma kayıtları silinir (birimsiz "90" da 90 gün demek)
     cleanup-cron: "0 30 3 * * *" # her gece 03:30 (saniye dakika saat gün ay haftagünü); "-" kapatır
+  # Zamanlanmış takım çalıştırma (bkz. ScheduleProperties, ScheduleTicker).
+  schedule:
+    enabled: true                     # false: zamanlayıcı hiçbir şey çalıştırmaz (bakım, testler)
+    poll-interval: 30s                # zamanı gelmiş zamanlamalara ne sıklıkla bakılır
+    min-interval: 5m                  # bir zamanlamanın iki çalışması arası en az bu kadar olmalı
+    default-time-zone: Europe/Istanbul
+    max-runs-per-tick: 20             # bir turda en fazla kaç zamanlama; kalanlar sonraki tura
   crypto:
     # Ortam token/şifrelerini şifreleyen AES-256 anahtarı (Base64, 32 bayt). Bkz. SecretCipher.
     # Sunucularda TESTHUB_CRYPTO_KEY ortam değişkeni ZORUNLU. ":" sonrası yalnızca yerel geliştirme

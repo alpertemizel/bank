@@ -13,5 +13,7 @@ public enum AuditTargetType {
     /** Çalıştırma geçmişinin bütünü (tek bir kayıt değil, target_id boş) */
     RUN_HISTORY,
     /** Bir testin bir ortamdaki regresyon referansı (target_id: testin id'si) */
-    REGRESSION_BASELINE
+    REGRESSION_BASELINE,
+    /** Zamanlanmış çalıştırma (bir takımı cron'a göre çalıştıran kayıt) */
+    SCHEDULE
 }

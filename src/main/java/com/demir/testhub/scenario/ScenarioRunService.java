@@ -5,6 +5,7 @@ import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.scenario.ScenarioRunResponse.StepResult;
 import com.demir.testhub.scenario.ScenarioRunResponse.StepStatus;
@@ -108,7 +109,7 @@ public class ScenarioRunService {
                 environment.getName(), startedAt, durationMs, passed, passedSteps, steps.size(), stopReason, results);
         runHistoryService.record(new NewRun(projectId, RunKind.SCENARIO, scenario.id(), scenario.name(),
                 environment.getId(), environment.getName(), startedAt, durationMs, passed, passedSteps, steps.size(),
-                response));
+                response, RunTrigger.MANUAL));
         return response;
     }
 }

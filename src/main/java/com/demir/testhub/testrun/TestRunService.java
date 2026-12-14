@@ -5,6 +5,7 @@ import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.TestCaseService;
@@ -51,7 +52,7 @@ public class TestRunService {
         long durationMs = Duration.between(result.startedAt(), Instant.now()).toMillis();
         Long runId = runHistoryService.record(new NewRun(projectId, RunKind.TEST, testCase.id(), testCase.name(),
                 environment.getId(), environment.getName(), result.startedAt(), durationMs, result.passed(),
-                result.passed() ? 1 : 0, 1, result));
+                result.passed() ? 1 : 0, 1, result, RunTrigger.MANUAL));
         return result.withRunId(runId);
     }
 }

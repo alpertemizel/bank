@@ -11,6 +11,7 @@ import java.time.Instant;
  *
  * @param passedCount geçen test/adım sayısı (tek testte 0 ya da 1)
  * @param result      ekrana dönen sonuç nesnesi; ZATEN MASKELİ olmalı
+ * @param trigger     çalıştırmayı kim başlattı (kullanıcı ya da zamanlayıcı)
  */
 public record NewRun(
         Long projectId,
@@ -24,6 +25,7 @@ public record NewRun(
         boolean passed,
         int passedCount,
         int totalCount,
-        Object result
+        Object result,
+        RunTrigger trigger
 ) {
 }

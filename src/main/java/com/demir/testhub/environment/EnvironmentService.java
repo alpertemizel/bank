@@ -87,6 +87,9 @@ public class EnvironmentService {
 
     public void delete(Long projectId, Long id) {
         Environment environment = getEnvironment(projectId, id);
+        if (environmentRepository.isUsedInSchedule(id)) {
+            throw new ConflictException("Bu ortam bir zamanlamada kullanılıyor. Önce zamanlamayı silin.");
+        }
         environmentRepository.delete(environment);
         auditService.record(projectId, AuditAction.DELETE, AuditTargetType.ENVIRONMENT, id, environment.getName(), null);
     }

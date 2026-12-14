@@ -127,7 +127,12 @@ export default function RunHistorySection({ projectId, refreshKey }: Props) {
                   {data.items.map((run) => (
                     <tr key={run.id} className={detail?.summary.id === run.id ? 'table-active' : undefined}>
                       <td className="ps-0 text-muted">{new Date(run.startedAt).toLocaleString('tr-TR')}</td>
-                      <td>{kindLabels[run.kind]}</td>
+                      <td>
+                        {kindLabels[run.kind]}
+                        {run.trigger === 'SCHEDULE' && (
+                          <span className="badge badge-subtle-info ms-2" title="Zamanlayıcı başlattı">zamanlanmış</span>
+                        )}
+                      </td>
                       <td className="font-semibold">{run.targetName}</td>
                       <td>{run.environmentName}</td>
                       <td>

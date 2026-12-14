@@ -75,12 +75,25 @@ public class RunRecord {
     @Column(nullable = false)
     private String result;
 
+    // V13'te eklendi. "trigger" SQL'de ayrılmış bir kelime olduğu için sütun adı triggered_by.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "triggered_by", nullable = false, length = 20)
+    private RunTrigger trigger;
+
     protected RunRecord() {
     }
 
     public RunRecord(Project project, RunKind kind, Long targetId, String targetName, Long environmentId,
                      String environmentName, Instant startedAt, long durationMs, boolean passed,
                      int passedCount, int totalCount, String result) {
+        this(project, kind, targetId, targetName, environmentId, environmentName, startedAt, durationMs, passed,
+                passedCount, totalCount, result, RunTrigger.MANUAL);
+    }
+
+    public RunRecord(Project project, RunKind kind, Long targetId, String targetName, Long environmentId,
+                     String environmentName, Instant startedAt, long durationMs, boolean passed,
+                     int passedCount, int totalCount, String result, RunTrigger trigger) {
+        this.trigger = trigger;
         this.project = project;
         this.kind = kind;
         this.targetId = targetId;
@@ -145,5 +158,9 @@ public class RunRecord {
 
     public String getResult() {
         return result;
+    }
+
+    public RunTrigger getTrigger() {
+        return trigger;
     }
 }

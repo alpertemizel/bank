@@ -1,6 +1,8 @@
 package com.demir.testhub.environment;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -25,4 +27,8 @@ public interface EnvironmentRepository extends JpaRepository<Environment, Long> 
 
     // Güncellemede: güncellenen ortam DIŞINDA aynı projede bu isim var mı?
     boolean existsByProjectIdAndNameAndIdNot(Long projectId, String name, Long id);
+
+    // Ortamı kullanan bir zamanlama var mı? (run_schedule, schedule paketinin tablosu; bkz. TestSuiteRepository.)
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM run_schedule WHERE environment_id = :id)", nativeQuery = true)
+    boolean isUsedInSchedule(@Param("id") Long id);
 }

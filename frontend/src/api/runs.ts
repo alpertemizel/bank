@@ -6,6 +6,9 @@ import type { SuiteRunResponse } from './testSuites'
 
 export type RunKind = 'TEST' | 'SCENARIO' | 'SUITE'
 
+// Çalıştırmayı kim başlattı: kullanıcı (MANUAL) ya da zamanlayıcı (SCHEDULE).
+export type RunTrigger = 'MANUAL' | 'SCHEDULE'
+
 // Listedeki bir satır. environmentId, ortam sonradan silindiyse null olur; adı yine environmentName'de.
 export type RunSummary = {
   id: number
@@ -19,6 +22,7 @@ export type RunSummary = {
   passed: boolean
   passedCount: number
   totalCount: number
+  trigger: RunTrigger
 }
 
 export type RunPage = {

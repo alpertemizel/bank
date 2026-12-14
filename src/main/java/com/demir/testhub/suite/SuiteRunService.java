@@ -5,6 +5,7 @@ import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.Variables;
@@ -55,7 +56,16 @@ public class SuiteRunService {
         this.runLimiter = runLimiter;
     }
 
+    /** Kullanıcının ekrandan/API'den başlattığı çalıştırma. */
     public SuiteRunResponse run(Long projectId, Long suiteId, TestRunRequest request) {
+        return run(projectId, suiteId, request, RunTrigger.MANUAL);
+    }
+
+    /**
+     * @param trigger zamanlayıcı SCHEDULE verir; geçmişte ve denetim kaydında öyle görünür.
+     *                Kurallar (404, 400, 429, süre sınırı) iki durumda da aynıdır.
+     */
+    public SuiteRunResponse run(Long projectId, Long suiteId, TestRunRequest request, RunTrigger trigger) {
         TestSuiteService.Loaded loaded = testSuiteService.load(projectId, suiteId);
         Environment environment = environmentService.getEnvironment(projectId, request.environmentId());
         Variables.checkInput(request.variables());
@@ -91,9 +101,10 @@ public class SuiteRunService {
         log.info("Takım çalıştı: '{}' ortam={} -> {} ({}/{} test, {} ms)", suite.name(), environment.getName(),
                 passed ? "GEÇTİ" : "KALDI", passedTests, total, durationMs);
         SuiteRunResponse response = new SuiteRunResponse(suite.id(), suite.name(), environment.getId(),
-                environment.getName(), startedAt, durationMs, passed, passedTests, total, stopReason, results);
-        runHistoryService.record(new NewRun(projectId, RunKind.SUITE, suite.id(), suite.name(), environment.getId(),
-                environment.getName(), startedAt, durationMs, passed, passedTests, total, response));
-        return response;
+                environment.getName(), startedAt, durationMs, passed, passedTests, total, stopReason, results, null);
+        Long runId = runHistoryService.record(new NewRun(projectId, RunKind.SUITE, suite.id(), suite.name(),
+                environment.getId(), environment.getName(), startedAt, durationMs, passed, passedTests, total,
+                response, trigger));
+        return response.withRunId(runId);
     }
 }
