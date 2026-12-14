@@ -11,6 +11,8 @@ import java.util.List;
  * @param passed      tüm adımlar geçti
  * @param passedSteps geçen adım sayısı ("7/7 adım başarılı" gibi gösterim için)
  * @param durationMs  tüm senaryonun süresi
+ * @param stopReason  senaryo bir sınır yüzünden erken durduysa nedeni (ör. süre sınırı); yoksa null.
+ *                    Bir adımın kalması burada yazılmaz, o adımın sonucunda görünür.
  */
 public record ScenarioRunResponse(
         Long scenarioId,
@@ -22,6 +24,7 @@ public record ScenarioRunResponse(
         boolean passed,
         int passedSteps,
         int totalSteps,
+        String stopReason,
         List<StepResult> steps
 ) {
 

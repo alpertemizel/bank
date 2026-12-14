@@ -28,7 +28,8 @@ export type TestSuiteRequest = {
   testCaseIds: number[]
 }
 
-// Senaryodan farklı olarak "atlandı" yok: her test çalışır, sonucu tek test sonucuyla aynı yapıda.
+// Senaryodan farklı olarak "atlandı" yok: bir testin kalması diğerlerini durdurmaz. Süre sınırı aşılırsa
+// kalan testler çalışmaz: results takımdan kısa kalır, stopReason nedenini söyler.
 export type SuiteRunResponse = {
   suiteId: number
   suiteName: string
@@ -39,6 +40,8 @@ export type SuiteRunResponse = {
   passed: boolean
   passedTests: number
   totalTests: number
+  // Sınır yüzünden erken durduysa nedeni. Eski geçmiş kayıtlarında alan hiç yok, bu yüzden "?" (isteğe bağlı).
+  stopReason?: string | null
   results: TestRunResponse[]
 }
 

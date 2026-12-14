@@ -5,6 +5,7 @@ import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.scenario.ScenarioRunResponse.StepResult;
 import com.demir.testhub.scenario.ScenarioRunResponse.StepStatus;
 import com.demir.testhub.testcase.TestCaseResponse;
@@ -32,6 +33,9 @@ import java.util.Map;
  * "ödemeyi onayla" anlamsız ve yanlış ödeme kimliğiyle istek atabilir). Birbirinden bağımsız testleri
  * toplu çalıştırmak suite'in işi (sonraki adım); orada bir testin kalması diğerlerini durdurmaz.
  *
+ * Sınırlar (RunLimiter): aynı anda çalışan senaryo sayısı sınırlıdır (doluysa 429). Senaryonun toplam süresi
+ * testhub.limits.max-run-duration'ı aşarsa kalan adımlar da SKIPPED olur ve stopReason nedenini söyler.
+ *
  * @Transactional değil: dış istekler sürerken veritabanı bağlantısı tutulmasın (bkz. RequestExecutor).
  */
 @Service
@@ -43,13 +47,15 @@ public class ScenarioRunService {
     private final EnvironmentService environmentService;
     private final TestRunner testRunner;
     private final RunHistoryService runHistoryService;
+    private final RunLimiter runLimiter;
 
     public ScenarioRunService(ScenarioService scenarioService, EnvironmentService environmentService,
-                              TestRunner testRunner, RunHistoryService runHistoryService) {
+                              TestRunner testRunner, RunHistoryService runHistoryService, RunLimiter runLimiter) {
         this.scenarioService = scenarioService;
         this.environmentService = environmentService;
         this.testRunner = testRunner;
         this.runHistoryService = runHistoryService;
+        this.runLimiter = runLimiter;
     }
 
     public ScenarioRunResponse run(Long projectId, Long scenarioId, TestRunRequest request) {
@@ -61,27 +67,36 @@ public class ScenarioRunService {
         Map<String, String> variables = request.variables();
         List<StepResult> results = new ArrayList<>();
         boolean stopped = false;
+        String stopReason = null;
         int passedSteps = 0;
 
         List<TestCaseResponse> steps = loaded.steps();
-        for (int i = 0; i < steps.size(); i++) {
-            TestCaseResponse testCase = steps.get(i);
-            int position = i + 1;
-            if (stopped) {
-                results.add(new StepResult(position, testCase.id(), testCase.name(), StepStatus.SKIPPED, null));
-                continue;
+        try (RunLimiter.Permit permit = runLimiter.acquire(projectId)) {
+            RunLimiter.RunDeadline deadline = runLimiter.startDeadline();
+            for (int i = 0; i < steps.size(); i++) {
+                TestCaseResponse testCase = steps.get(i);
+                int position = i + 1;
+                // İlk adım her zaman çalışır; sonrakilerden önce süre sınırına bakılır.
+                if (!stopped && i > 0 && deadline.isOver()) {
+                    stopped = true;
+                    stopReason = deadline.stopReason(steps.size() - i, "adım");
+                }
+                if (stopped) {
+                    results.add(new StepResult(position, testCase.id(), testCase.name(), StepStatus.SKIPPED, null));
+                    continue;
+                }
+                TestRunner.Outcome outcome = testRunner.run(testCase, environment, variables);
+                // Bir sonraki adım, bu adımın girdileri + çektiği değişkenlerle başlar.
+                variables = outcome.variables();
+                boolean passed = outcome.response().passed();
+                if (passed) {
+                    passedSteps++;
+                } else {
+                    stopped = true;
+                }
+                results.add(new StepResult(position, testCase.id(), testCase.name(),
+                        passed ? StepStatus.PASSED : StepStatus.FAILED, outcome.response()));
             }
-            TestRunner.Outcome outcome = testRunner.run(testCase, environment, variables);
-            // Bir sonraki adım, bu adımın girdileri + çektiği değişkenlerle başlar.
-            variables = outcome.variables();
-            boolean passed = outcome.response().passed();
-            if (passed) {
-                passedSteps++;
-            } else {
-                stopped = true;
-            }
-            results.add(new StepResult(position, testCase.id(), testCase.name(),
-                    passed ? StepStatus.PASSED : StepStatus.FAILED, outcome.response()));
         }
 
         boolean passed = passedSteps == steps.size();
@@ -90,7 +105,7 @@ public class ScenarioRunService {
         log.info("Senaryo çalıştı: '{}' ortam={} -> {} ({}/{} adım, {} ms)", scenario.name(), environment.getName(),
                 passed ? "GEÇTİ" : "KALDI", passedSteps, steps.size(), durationMs);
         ScenarioRunResponse response = new ScenarioRunResponse(scenario.id(), scenario.name(), environment.getId(),
-                environment.getName(), startedAt, durationMs, passed, passedSteps, steps.size(), results);
+                environment.getName(), startedAt, durationMs, passed, passedSteps, steps.size(), stopReason, results);
         runHistoryService.record(new NewRun(projectId, RunKind.SCENARIO, scenario.id(), scenario.name(),
                 environment.getId(), environment.getName(), startedAt, durationMs, passed, passedSteps, steps.size(),
                 response));

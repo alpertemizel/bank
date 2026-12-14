@@ -46,6 +46,12 @@ testhub:
     connect-timeout: 5s       # bağlantı kurma
     response-timeout: 30s     # isteğin tamamı
     max-response-size: 1MB    # yanıt gövdesinin fazlası kesilir
+  # Platformun bütününü koruyan sınırlar (bkz. LimitProperties, RunLimiter, RequestSizeFilter).
+  limits:
+    max-concurrent-runs: 8              # tüm platformda aynı anda çalışabilen test/senaryo/takım/Explorer isteği
+    max-concurrent-runs-per-project: 3  # tek projede aynı anda; doluysa 429 "biraz sonra tekrar deneyin"
+    max-run-duration: 10m               # senaryo/takım toplam süresi; aşılınca kalan testler çalışmaz
+    max-request-size: 6MB               # TestHub'a gelen istek gövdesi (multipart max-request-size ile aynı)
   crypto:
     # Ortam token/şifrelerini şifreleyen AES-256 anahtarı (Base64, 32 bayt). Bkz. SecretCipher.
     # Sunucularda TESTHUB_CRYPTO_KEY ortam değişkeni ZORUNLU. ":" sonrası yalnızca yerel geliştirme

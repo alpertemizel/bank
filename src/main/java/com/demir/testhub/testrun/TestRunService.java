@@ -5,6 +5,7 @@ import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.TestCaseService;
 import com.demir.testhub.testcase.Variables;
@@ -26,20 +27,26 @@ public class TestRunService {
     private final EnvironmentService environmentService;
     private final TestRunner testRunner;
     private final RunHistoryService runHistoryService;
+    private final RunLimiter runLimiter;
 
     public TestRunService(TestCaseService testCaseService, EnvironmentService environmentService,
-                          TestRunner testRunner, RunHistoryService runHistoryService) {
+                          TestRunner testRunner, RunHistoryService runHistoryService, RunLimiter runLimiter) {
         this.testCaseService = testCaseService;
         this.environmentService = environmentService;
         this.testRunner = testRunner;
         this.runHistoryService = runHistoryService;
+        this.runLimiter = runLimiter;
     }
 
     public TestRunResponse run(Long projectId, Long testCaseId, TestRunRequest request) {
         TestCaseResponse testCase = testCaseService.findById(projectId, testCaseId);
         Environment environment = environmentService.getEnvironment(projectId, request.environmentId());
         Variables.checkInput(request.variables());
-        TestRunResponse result = testRunner.run(testCase, environment, request.variables()).response();
+        TestRunResponse result;
+        // Yer yoksa 429; varsa test bitince (hata fırlasa bile) yer kendiliğinden boşalır.
+        try (RunLimiter.Permit permit = runLimiter.acquire(projectId)) {
+            result = testRunner.run(testCase, environment, request.variables()).response();
+        }
 
         long durationMs = Duration.between(result.startedAt(), Instant.now()).toMillis();
         runHistoryService.record(new NewRun(projectId, RunKind.TEST, testCase.id(), testCase.name(),

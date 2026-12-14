@@ -49,6 +49,8 @@ export type ScenarioRunResponse = {
   passed: boolean
   passedSteps: number
   totalSteps: number
+  // Süre sınırı gibi bir sınır yüzünden erken durduysa nedeni; eski geçmiş kayıtlarında yok.
+  stopReason?: string | null
   steps: ScenarioStepResult[]
 }
 

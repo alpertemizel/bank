@@ -37,6 +37,13 @@ export default function ScenarioRunResult({ result }: { result: ScenarioRunRespo
         </span>
       </div>
 
+      {result.stopReason && (
+        // Sınır yüzünden durduğunu açıkça söyle: yoksa "neden 3 testten 1'i çalıştı?" sorusu cevapsız kalır.
+        <div role="alert" className="alert alert-subtle-warning mb-4">
+          {result.stopReason}
+        </div>
+      )}
+
       <ol className="flex list-none flex-col gap-2 ps-0">
         {result.steps.map((step) => {
           const open = openPosition === step.position
