@@ -30,6 +30,7 @@ import java.util.stream.Collectors;
  * - Authorization/Cookie başlıkları kaydedilmez: sırlar düz metin saklanmasın, ortamda şifreli dursun.
  * - Bağlanan endpoint aynı projenin olmalı (değilse 404).
  * - Doğrulama ve değişken çekme kuralları kaydederken denetlenir (AssertionRules).
+ * - Regresyonda yok sayılacak alan yolları kaydederken denetlenir (IgnorePath).
  * - Senaryoda ya da takımda kullanılan test silinemez (409).
  */
 @Service
@@ -143,6 +144,8 @@ public class TestCaseService {
         testCase.setBody(RequestRules.normalizeBody(method, request.body()));
         testCase.setAssertions(AssertionRules.normalizeAssertions(request.assertions()));
         testCase.setExtractions(AssertionRules.normalizeExtractions(request.extractions()));
+        testCase.setRegressionEnabled(Boolean.TRUE.equals(request.regressionEnabled()));
+        testCase.setRegressionIgnorePaths(IgnorePath.normalize(request.regressionIgnorePaths()));
     }
 
     private ApiEndpoint findEndpoint(Long projectId, Long endpointId) {

@@ -13,6 +13,7 @@ import {
   type TestCaseRequest,
 } from '../api/testCases'
 import AssertionsEditor from './AssertionsEditor'
+import RegressionSettings, { ignorePathsFromText } from './RegressionSettings'
 import KeyValueEditor from './KeyValueEditor'
 import ResponseViewer from './ResponseViewer'
 
@@ -74,6 +75,8 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
     testCase?.assertions ?? [{ type: 'STATUS', target: null, operator: 'EQUALS', expected: '200' }],
   )
   const [extractions, setExtractions] = useState<Extraction[]>(testCase?.extractions ?? [])
+  const [regressionEnabled, setRegressionEnabled] = useState(testCase?.regressionEnabled ?? false)
+  const [ignoreText, setIgnoreText] = useState((testCase?.regressionIgnorePaths ?? []).join('\n'))
   const apiEndpointId = testCase?.apiEndpointId ?? endpoint?.id ?? null
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
@@ -130,6 +133,9 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
         assertions,
         // Adı girilmemiş (yarım bırakılmış) satırları gönderme.
         extractions: extractions.filter((e) => e.variable.trim() !== ''),
+        regressionEnabled,
+        // Kontrol kapatılsa da liste saklanır: yeniden açınca baştan yazmak gerekmesin.
+        regressionIgnorePaths: ignorePathsFromText(ignoreText),
       }
       const saved =
         savedTestId === null || asNew
@@ -274,6 +280,14 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
             extractions={extractions}
             onAssertionsChange={setAssertions}
             onExtractionsChange={setExtractions}
+          />
+        </div>
+        <div className="mb-4 border-t border-subtle pt-4">
+          <RegressionSettings
+            enabled={regressionEnabled}
+            ignoreText={ignoreText}
+            onEnabledChange={setRegressionEnabled}
+            onIgnoreTextChange={setIgnoreText}
           />
         </div>
         <div className="flex flex-wrap items-end gap-3">

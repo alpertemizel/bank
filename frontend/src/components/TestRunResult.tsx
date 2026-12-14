@@ -1,6 +1,7 @@
 import { CheckCircle2, XCircle } from 'lucide-react'
 import type { TestRunResponse } from '../api/testCases'
 import { assertionTypeLabels, operatorLabels } from './AssertionsEditor'
+import RegressionPanel from './RegressionPanel'
 import ResponseViewer from './ResponseViewer'
 
 // Geçti/kaldı simgesi. Renk tek başına anlam taşımasın diye yanında metin de var (erişilebilirlik).
@@ -12,8 +13,16 @@ function PassIcon({ passed }: { passed: boolean }) {
   )
 }
 
-// Bir test çalıştırmasının sonucu: özet, doğrulama tablosu, çekilen değişkenler ve istek/yanıt.
-export default function TestRunResult({ result }: { result: TestRunResponse }) {
+type Props = {
+  result: TestRunResponse
+  // Verilirse regresyon bölümünde "yeni referans yap / sıfırla" düğmeleri çıkar.
+  projectId?: number
+  // Geçmişten açılan sonuçta kaydın id'si; yoksa sonucun kendi runId'si kullanılır.
+  runId?: number | null
+}
+
+// Bir test çalıştırmasının sonucu: özet, doğrulama tablosu, çekilen değişkenler, regresyon ve istek/yanıt.
+export default function TestRunResult({ result, projectId, runId }: Props) {
   const passedCount = result.assertions.filter((a) => a.passed).length
 
   return (
@@ -89,6 +98,16 @@ export default function TestRunResult({ result }: { result: TestRunResponse }) {
             ))}
           </ul>
         </div>
+      )}
+
+      {result.regression && (
+        <RegressionPanel
+          regression={result.regression}
+          projectId={projectId}
+          testCaseId={result.testCaseId}
+          environmentId={result.environmentId}
+          runId={runId ?? result.runId}
+        />
       )}
 
       {result.exchange && <ResponseViewer result={result.exchange} />}

@@ -169,9 +169,11 @@ export default function RunHistorySection({ projectId, refreshKey }: Props) {
         )}
 
         {/* key: başka bir kayıt açılınca sonuç bileşeni sıfırdan kurulsun (açık adım/test seçimi taşınmasın). */}
-        {detail?.kind === 'TEST' && <TestRunResult key={detail.summary.id} result={detail.result} />}
-        {detail?.kind === 'SCENARIO' && <ScenarioRunResult key={detail.summary.id} result={detail.result} />}
-        {detail?.kind === 'SUITE' && <SuiteRunResult key={detail.summary.id} result={detail.result} />}
+        {detail?.kind === 'TEST' && (
+          <TestRunResult key={detail.summary.id} result={detail.result} projectId={projectId} runId={detail.summary.id} />
+        )}
+        {detail?.kind === 'SCENARIO' && <ScenarioRunResult key={detail.summary.id} result={detail.result} projectId={projectId} />}
+        {detail?.kind === 'SUITE' && <SuiteRunResult key={detail.summary.id} result={detail.result} projectId={projectId} />}
       </div>
     </div>
   )

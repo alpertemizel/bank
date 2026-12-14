@@ -22,6 +22,8 @@ public record TestCaseResponse(
         String body,
         List<Assertion> assertions,
         List<Extraction> extractions,
+        boolean regressionEnabled,
+        List<String> regressionIgnorePaths,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -42,6 +44,8 @@ public record TestCaseResponse(
                 testCase.getBody(),
                 testCase.getAssertions(),
                 testCase.getExtractions(),
+                testCase.isRegressionEnabled(),
+                testCase.getRegressionIgnorePaths(),
                 testCase.getCreatedAt(),
                 testCase.getUpdatedAt()
         );

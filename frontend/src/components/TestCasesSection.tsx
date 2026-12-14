@@ -122,7 +122,12 @@ export default function TestCasesSection({ projectId, environments, testCases, o
                     const last = lastResults[testCase.id]
                     return (
                       <tr key={testCase.id} className={testCase.id === shownResultId ? 'table-active' : undefined}>
-                        <td className="ps-0 font-semibold">{testCase.name}</td>
+                        <td className="ps-0 font-semibold">
+                          {testCase.name}
+                          {testCase.regressionEnabled && (
+                            <span className="badge badge-subtle-info ms-2 font-normal" title="Yanıt referansla karşılaştırılıyor">regresyon</span>
+                          )}
+                        </td>
                         <td>
                           <span className={`badge me-2 font-mono ${methodBadgeClass(testCase.method)}`}>{testCase.method}</span>
                           <code>{testCase.path}</code>
@@ -166,7 +171,7 @@ export default function TestCasesSection({ projectId, environments, testCases, o
           </>
         )}
 
-        {shownResult && <TestRunResult result={shownResult} />}
+        {shownResult && <TestRunResult key={shownResult.runId ?? shownResult.startedAt} result={shownResult} projectId={projectId} />}
       </div>
     </div>
   )

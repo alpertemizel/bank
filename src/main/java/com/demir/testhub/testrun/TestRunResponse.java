@@ -1,6 +1,7 @@
 package com.demir.testhub.testrun;
 
 import com.demir.testhub.execution.ExchangeView;
+import com.demir.testhub.regression.RegressionResult;
 
 import java.time.Instant;
 import java.util.List;
@@ -10,7 +11,8 @@ import java.util.List;
  *
  * Testin başarısız olması bir HTTP hatası değildir: uç nokta 200 döner, sonuç "passed" alanındadır.
  *
- * @param passed   istek gönderildi, tüm doğrulamalar geçti ve tüm değişkenler çekilebildi
+ * @param passed   istek gönderildi, tüm doğrulamalar geçti, tüm değişkenler çekilebildi ve (kontrol açıksa)
+ *                 referans yanıttan kırıcı fark yok
  * @param error    istek hiç gönderilemediyse nedeni (tanımsız değişken, izinsiz adres, bağlantı hatası...);
  *                 bu durumda exchange null, doğrulama listeleri boştur
  * @param exchange gönderilen istek ve alınan yanıt (maskeli)
@@ -25,6 +27,16 @@ public record TestRunResponse(
         String error,
         ExchangeView exchange,
         List<AssertionResult> assertions,
-        List<ExtractionResult> extractions
+        List<ExtractionResult> extractions,
+        // Regresyon kontrolünün sonucu; test case'te kapalıysa null (bkz. RegressionService)
+        RegressionResult regression,
+        // Bu çalıştırmanın geçmişteki kaydı (run_record). Yalnızca testin tek başına çalıştırılmasının API yanıtında
+        // dolu; senaryo/takım adımlarında ve geçmişte saklanan JSON'da null (kayıt, sonuç oluştuktan sonra yazılır).
+        Long runId
 ) {
+
+    TestRunResponse withRunId(Long id) {
+        return new TestRunResponse(testCaseId, testCaseName, environmentId, environmentName, startedAt, passed, error,
+                exchange, assertions, extractions, regression, id);
+    }
 }

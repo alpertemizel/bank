@@ -363,7 +363,7 @@ export default function TestSuitesSection({ projectId, environments, testCases, 
           </>
         )}
 
-        {shownResult && <SuiteRunResult key={`${shownResult.suiteId}-${shownResult.startedAt}`} result={shownResult} />}
+        {shownResult && <SuiteRunResult key={`${shownResult.suiteId}-${shownResult.startedAt}`} result={shownResult} projectId={projectId} />}
       </div>
     </div>
   )

@@ -356,7 +356,7 @@ export default function ScenariosSection({ projectId, environments, testCases, o
         )}
 
         {/* key: başka senaryonun sonucuna geçince açık adım bilgisi sıfırlansın. */}
-        {shownResult && <ScenarioRunResult key={`${shownResult.scenarioId}-${shownResult.startedAt}`} result={shownResult} />}
+        {shownResult && <ScenarioRunResult key={`${shownResult.scenarioId}-${shownResult.startedAt}`} result={shownResult} projectId={projectId} />}
       </div>
     </div>
   )

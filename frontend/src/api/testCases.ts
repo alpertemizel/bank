@@ -1,6 +1,7 @@
 // Backend'deki /api/projects/{projectId}/test-cases uç noktalarıyla konuşan fonksiyonlar.
 import { request } from './client'
 import type { ExplorerResponse, NameValue } from './explorer'
+import type { RegressionResult } from './regression'
 
 // Backend'deki AssertionType / AssertionOperator enum'ları. TypeScript'te "birleşim tipi" (union):
 // değişken yalnızca bu metinlerden biri olabilir; yanlış yazarsak derleme hatası verir.
@@ -47,6 +48,10 @@ export type TestCaseRequest = {
   body: string | null
   assertions: Assertion[]
   extractions: Extraction[]
+  // Regresyon kontrolü: açıksa yanıt, bu testin aynı ortamdaki referans yanıtıyla karşılaştırılır.
+  regressionEnabled: boolean
+  // Karşılaştırmada yok sayılacak alanlar: "$.id", "$.items[*].createdAt" gibi.
+  regressionIgnorePaths: string[]
 }
 
 // Backend'deki TestCaseResponse. "&": TestCaseRequest'in tüm alanları + aşağıdakiler (tip birleştirme).
@@ -82,6 +87,10 @@ export type TestRunResponse = {
   exchange: ExplorerResponse | null
   assertions: AssertionResult[]
   extractions: ExtractionResult[]
+  // Regresyon kontrolü kapalıysa null.
+  regression: RegressionResult | null
+  // Geçmiş kaydının id'si; yalnızca test tek başına çalıştırıldığında dolu (senaryo/takım adımında null).
+  runId: number | null
 }
 
 function basePath(projectId: number): string {

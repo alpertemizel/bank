@@ -11,5 +11,7 @@ public enum AuditTargetType {
     /** API Explorer isteği (kalıcı bir kaydı yok, target_id boş) */
     EXPLORER_REQUEST,
     /** Çalıştırma geçmişinin bütünü (tek bir kayıt değil, target_id boş) */
-    RUN_HISTORY
+    RUN_HISTORY,
+    /** Bir testin bir ortamdaki regresyon referansı (target_id: testin id'si) */
+    REGRESSION_BASELINE
 }

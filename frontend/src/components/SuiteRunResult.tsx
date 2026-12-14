@@ -5,7 +5,8 @@ import TestRunResult from './TestRunResult'
 
 // Takım sonucu: özet ("8/10 test başarılı") ve test listesi. Bir teste tıklanınca ayrıntılı sonucu
 // (doğrulamalar, istek/yanıt) altında açılır. Görünüm ScenarioRunResult ile aynı düzende.
-export default function SuiteRunResult({ result }: { result: SuiteRunResponse }) {
+// projectId: verilirse adımların regresyon bölümünde "referansı sıfırla" düğmesi çıkar.
+export default function SuiteRunResult({ result, projectId }: { result: SuiteRunResponse; projectId?: number }) {
   // Başta ilk kalan test açık gelsin.
   const firstFailed = result.results.findIndex((r) => !r.passed)
   const [openIndex, setOpenIndex] = useState<number | null>(firstFailed === -1 ? null : firstFailed)
@@ -63,7 +64,7 @@ export default function SuiteRunResult({ result }: { result: SuiteRunResponse })
               </button>
               {open && (
                 <div className="px-3 pb-3">
-                  <TestRunResult result={test} />
+                  <TestRunResult result={test} projectId={projectId} />
                 </div>
               )}
             </li>

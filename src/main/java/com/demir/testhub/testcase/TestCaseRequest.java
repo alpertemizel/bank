@@ -50,7 +50,13 @@ public record TestCaseRequest(
         // Gönderilmezse boş liste: test yalnızca isteği gönderir, her yanıtı geçer sayar.
         List<Assertion> assertions,
 
-        List<Extraction> extractions
+        List<Extraction> extractions,
+
+        // Regresyon kontrolü: açıksa yanıt referans yanıtla karşılaştırılır. Gönderilmezse (null) kapalı.
+        Boolean regressionEnabled,
+
+        // Karşılaştırmada yok sayılacak alanlar, ör. "$.id", "$.items[*].createdAt" (bkz. IgnorePath)
+        List<String> regressionIgnorePaths
 ) {
 
     // Kayıtta ve logda gövde/başlık değerleri görünmesin (sentetik de olsa kart no benzeri veri olabilir).

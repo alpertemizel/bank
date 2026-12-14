@@ -81,6 +81,15 @@ public class TestCase {
     @Column(nullable = false)
     private List<Extraction> extractions;
 
+    // Regresyon kontrolü (V11): açıksa yanıt, bu testin aynı ortamdaki referans yanıtıyla karşılaştırılır.
+    @Column(nullable = false)
+    private boolean regressionEnabled;
+
+    // Karşılaştırmada yok sayılacak alanlar ("$.id", "$.items[*].createdAt"). Bkz. IgnorePath.
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false)
+    private List<String> regressionIgnorePaths;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -190,6 +199,22 @@ public class TestCase {
 
     public void setExtractions(List<Extraction> extractions) {
         this.extractions = extractions;
+    }
+
+    public boolean isRegressionEnabled() {
+        return regressionEnabled;
+    }
+
+    public void setRegressionEnabled(boolean regressionEnabled) {
+        this.regressionEnabled = regressionEnabled;
+    }
+
+    public List<String> getRegressionIgnorePaths() {
+        return regressionIgnorePaths;
+    }
+
+    public void setRegressionIgnorePaths(List<String> regressionIgnorePaths) {
+        this.regressionIgnorePaths = regressionIgnorePaths;
     }
 
     public Instant getCreatedAt() {

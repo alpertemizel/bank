@@ -17,7 +17,8 @@ function StatusIcon({ status }: { status: StepStatus }) {
 
 // Senaryo sonucu: özet ("3/3 adım başarılı") ve adım listesi. Bir adıma tıklanınca o adımın ayrıntılı
 // test sonucu (doğrulamalar, çekilen değişkenler, istek/yanıt) altında açılır.
-export default function ScenarioRunResult({ result }: { result: ScenarioRunResponse }) {
+// projectId: verilirse adımların regresyon bölümünde "referansı sıfırla" düğmesi çıkar.
+export default function ScenarioRunResult({ result, projectId }: { result: ScenarioRunResponse; projectId?: number }) {
   // Başta ilk kalan adım açık gelsin: kullanıcı en çok onu merak eder.
   const firstFailed = result.steps.find((s) => s.status === 'FAILED')?.position ?? null
   const [openPosition, setOpenPosition] = useState<number | null>(firstFailed)
@@ -72,7 +73,7 @@ export default function ScenarioRunResult({ result }: { result: ScenarioRunRespo
               </button>
               {open && step.result && (
                 <div className="px-3 pb-3">
-                  <TestRunResult result={step.result} />
+                  <TestRunResult result={step.result} projectId={projectId} />
                 </div>
               )}
             </li>

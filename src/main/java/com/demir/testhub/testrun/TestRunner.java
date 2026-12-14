@@ -10,6 +10,8 @@ import com.demir.testhub.execution.RequestSpec;
 import com.demir.testhub.execution.SecretMasker;
 import com.demir.testhub.outbound.HttpHeader;
 import com.demir.testhub.outbound.QueryParam;
+import com.demir.testhub.regression.RegressionResult;
+import com.demir.testhub.regression.RegressionService;
 import com.demir.testhub.testcase.Assertion;
 import com.demir.testhub.testcase.Extraction;
 import com.demir.testhub.testcase.TestCaseResponse;
@@ -37,6 +39,7 @@ import java.util.regex.Pattern;
  * 3. Yanıttan değişkenleri çek. Çekilen değerler sonuçla birlikte döner; senaryolarda (4. hafta)
  *    bir sonraki adıma aktarılacak.
  * 4. Doğrulamaları uygula (beklenen değerde {{degisken}} kullanılabilir, çekilenler dahil).
+ * 5. Regresyon kontrolü açıksa yanıtı referans yanıtla karşılaştır (RegressionService).
  *
  * İstek gönderilemezse (izinsiz adres, bağlantı hatası, zaman aşımı) bu bir HTTP hatası değil,
  * testin başarısız sonucudur: bir suite'te tek testin hatası diğerlerini durdurmamalı.
@@ -53,9 +56,11 @@ public class TestRunner {
     private static final int MAX_ACTUAL_LENGTH = 1000;
 
     private final RequestExecutor requestExecutor;
+    private final RegressionService regressionService;
 
-    public TestRunner(RequestExecutor requestExecutor) {
+    public TestRunner(RequestExecutor requestExecutor, RegressionService regressionService) {
         this.requestExecutor = requestExecutor;
+        this.regressionService = regressionService;
     }
 
     /**
@@ -129,12 +134,21 @@ public class TestRunner {
 
         boolean passed = assertionResults.stream().allMatch(AssertionResult::passed)
                 && extractionResults.stream().allMatch(ExtractionResult::passed);
-        log.info("Test çalıştı: '{}' ortam={} -> {} ({} doğrulama)", testCase.name(), environment.getName(),
-                passed ? "GEÇTİ" : "KALDI", assertionResults.size());
+
+        // 5. Regresyon: yanıtı referans yanıtla karşılaştır (test case'te açıksa). Maskeli yanıt kullanılır;
+        //    referans da maskeli saklandığı için iki taraf aynı biçimde karşılaştırılır.
+        ExchangeView exchange = ExchangeView.from(execution, masker);
+        RegressionResult regression = regressionService.check(testCase, environment, exchange, passed, startedAt);
+        if (regression != null && regression.failed()) {
+            passed = false;
+        }
+        log.info("Test çalıştı: '{}' ortam={} -> {} ({} doğrulama{})", testCase.name(), environment.getName(),
+                passed ? "GEÇTİ" : "KALDI", assertionResults.size(),
+                regression == null ? "" : ", regresyon " + regression.status());
 
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.name(), environment.getId(),
-                environment.getName(), startedAt, passed, null, ExchangeView.from(execution, masker),
-                assertionResults, extractionResults);
+                environment.getName(), startedAt, passed, null, exchange, assertionResults, extractionResults,
+                regression, null);
         return new Outcome(response, variables);
     }
 
@@ -156,7 +170,8 @@ public class TestRunner {
                            Map<String, String> variables, String error) {
         log.info("Test çalıştırılamadı: '{}' ortam={} -> {}", testCase.name(), environment.getName(), error);
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.name(), environment.getId(),
-                environment.getName(), startedAt, false, error, null, List.of(), List.of());
+                environment.getName(), startedAt, false, error, null, List.of(), List.of(),
+                regressionService.check(testCase, environment, null, false, startedAt), null);
         return new Outcome(response, variables);
     }
 
