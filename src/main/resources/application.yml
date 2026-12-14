@@ -39,6 +39,7 @@ testhub:
       # Banka servislerine erişim yok (mentor kararı); demo için herkese açık örnek API'ler:
       - "petstore3.swagger.io"   # Swagger Petstore v3 — spec: /api/v3/openapi.json
       - "httpbin.org"            # auth türleri, status kodları, gecikme — spec: /spec.json
+      - "api.frankfurter.dev"    # döviz kurları (yalnızca GET, anahtarsız) — spec: /v1/openapi.json
     # true: localhost/127.0.0.1'e izin ver (yalnızca yerelde mock API ile denemek için).
     allow-loopback: false
     # Test edilen API'lere atılan isteklerin sınırları (bkz. OutboundHttpClient).
