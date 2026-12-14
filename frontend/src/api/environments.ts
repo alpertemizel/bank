@@ -43,15 +43,18 @@ export function deleteEnvironment(projectId: number, id: number): Promise<void> 
 
 // --- Kimlik bilgisi: /api/projects/{projectId}/environments/{id}/credential ---
 
-// TypeScript "union type": değer yalnızca bu üç metinden biri olabilir. Backend'deki AuthType enum'unun karşılığı.
-export type AuthType = 'BEARER' | 'BASIC' | 'API_KEY'
+// TypeScript "union type": değer yalnızca bu metinlerden biri olabilir. Backend'deki AuthType enum'unun karşılığı.
+export type AuthType = 'BEARER' | 'BASIC' | 'API_KEY' | 'OAUTH2_CLIENT_CREDENTIALS'
 
 // Backend'deki CredentialSummary. Sırrın kendisi yok; yalnızca maskeli hali ("****abcd").
+// OAuth2'de username = client id; tokenUrl ve scope yalnızca OAuth2'de dolu.
 export type CredentialSummary = {
   authType: AuthType
   username: string | null
   headerName: string | null
   maskedSecret: string
+  tokenUrl: string | null
+  scope: string | null
 }
 
 // Backend'deki CredentialRequest. secret boş bırakılırsa (ve tip aynıysa) kayıtlı sır korunur.
@@ -60,6 +63,23 @@ export type CredentialRequest = {
   username?: string
   headerName?: string
   secret?: string
+  tokenUrl?: string
+  scope?: string
+}
+
+// Backend'deki TokenTestResponse: alınan token'ın yalnızca maskeli hali ve süresi.
+export type TokenTestResult = {
+  maskedToken: string
+  expiresIn: number | null
+  scope: string | null
+}
+
+// Kayıtlı OAuth2 ayarlarıyla token sunucusundan token almayı dener. Başarısızsa hata mesajı sebebi söyler
+// (ör. "Token alınamadı: token adresi HTTP 401 döndü (invalid_client)").
+export function testToken(projectId: number, environmentId: number): Promise<TokenTestResult> {
+  return request<TokenTestResult>(`${basePath(projectId)}/${environmentId}/credential/token-test`, {
+    method: 'POST',
+  })
 }
 
 export function saveCredential(projectId: number, environmentId: number, body: CredentialRequest): Promise<Environment> {

@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -39,5 +40,13 @@ public class EnvironmentCredentialController {
     public ResponseEntity<Void> delete(@PathVariable Long projectId, @PathVariable Long environmentId) {
         credentialService.delete(projectId, environmentId);
         return ResponseEntity.noContent().build();
+    }
+
+    // POST → 200 + maskeli token ve süresi. Yalnızca OAuth2 kimlik bilgisinde; değilse 400.
+    // Token alınamazsa 502/504 (mesajda sebep: ör. "HTTP 401 döndü (invalid_client)").
+    // POST çünkü yan etkisi var: token sunucusuna istek atılır ve alınan token önbelleğe girer.
+    @PostMapping("/token-test")
+    public TokenTestResponse testToken(@PathVariable Long projectId, @PathVariable Long environmentId) {
+        return credentialService.testToken(projectId, environmentId);
     }
 }

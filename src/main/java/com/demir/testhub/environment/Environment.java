@@ -52,7 +52,7 @@ public class Environment {
 
     // EnumType.STRING: enum'u adıyla ("BEARER") saklar. Bkz. AuthType.
     @Enumerated(EnumType.STRING)
-    @Column(length = 20)
+    @Column(length = 30)
     private AuthType authType;
 
     @Column(length = 200)
@@ -67,6 +67,13 @@ public class Environment {
 
     @Column(length = 20)
     private String authSecretMasked;
+
+    // Yalnızca OAUTH2_CLIENT_CREDENTIALS (V12): token adresi ve istenecek yetkiler (scope).
+    @Column(length = 500)
+    private String authTokenUrl;
+
+    @Column(length = 500)
+    private String authScope;
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
@@ -129,21 +136,31 @@ public class Environment {
         return authSecretMasked;
     }
 
+    public String getAuthTokenUrl() {
+        return authTokenUrl;
+    }
+
+    public String getAuthScope() {
+        return authScope;
+    }
+
     /**
      * Kimlik bilgisi alanları ayrı ayrı setter yerine tek metotla değişir: veritabanındaki
      * "hepsi birlikte var ya da hepsi null" kuralı (environment_auth_complete_check) Java'da da korunur.
      */
     public void setCredential(AuthType authType, String username, String headerName,
-                              String secretEncrypted, String secretMasked) {
+                              String secretEncrypted, String secretMasked, String tokenUrl, String scope) {
         this.authType = authType;
         this.authUsername = username;
         this.authHeaderName = headerName;
         this.authSecretEncrypted = secretEncrypted;
         this.authSecretMasked = secretMasked;
+        this.authTokenUrl = tokenUrl;
+        this.authScope = scope;
     }
 
     public void clearCredential() {
-        setCredential(null, null, null, null, null);
+        setCredential(null, null, null, null, null, null, null);
     }
 
     public Instant getCreatedAt() {

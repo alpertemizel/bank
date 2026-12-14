@@ -5,12 +5,16 @@ package com.demir.testhub.environment;
  *
  * @param maskedSecret "****" ya da uzun token'larda son 4 karakteriyle "****abcd"
  *                     (hangi token'ın kayıtlı olduğunu tanımak için).
+ * @param tokenUrl     yalnızca OAuth2: token adresi (sır değil, olduğu gibi gösterilir)
+ * @param scope        yalnızca OAuth2: istenen yetkiler; yoksa null
  */
 public record CredentialSummary(
         AuthType authType,
         String username,
         String headerName,
-        String maskedSecret
+        String maskedSecret,
+        String tokenUrl,
+        String scope
 ) {
 
     /** Ortamın kimlik bilgisi yoksa null döner; JSON'da "credential": null olarak görünür. */
@@ -22,7 +26,9 @@ public record CredentialSummary(
                 environment.getAuthType(),
                 environment.getAuthUsername(),
                 environment.getAuthHeaderName(),
-                environment.getAuthSecretMasked()
+                environment.getAuthSecretMasked(),
+                environment.getAuthTokenUrl(),
+                environment.getAuthScope()
         );
     }
 }

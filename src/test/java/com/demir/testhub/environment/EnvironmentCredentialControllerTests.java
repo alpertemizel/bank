@@ -194,7 +194,7 @@ class EnvironmentCredentialControllerTests {
 
     @Test
     void requestToStringDoesNotLeakSecret() {
-        assertThat(new CredentialRequest(AuthType.BEARER, null, null, TOKEN).toString()).doesNotContain(TOKEN);
+        assertThat(new CredentialRequest(AuthType.BEARER, null, null, TOKEN, null, null).toString()).doesNotContain(TOKEN);
     }
 
     private MvcTestResult put(Long environmentId, String json) {

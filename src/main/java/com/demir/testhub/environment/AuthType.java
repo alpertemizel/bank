@@ -12,5 +12,10 @@ public enum AuthType {
     /** Authorization: Basic base64(kullanıcı:şifre) */
     BASIC,
     /** &lt;başlık adı&gt;: &lt;anahtar&gt;, ör. X-API-Key: abc123 */
-    API_KEY
+    API_KEY,
+    /**
+     * OAuth2 client credentials: client id + client secret ile token adresinden access token alınır,
+     * istek "Authorization: Bearer &lt;access token&gt;" ile gider. Bkz. OAuth2TokenService.
+     */
+    OAUTH2_CLIENT_CREDENTIALS
 }

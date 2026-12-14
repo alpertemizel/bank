@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Size;
  * - BEARER:  secret (token)
  * - BASIC:   username + secret (şifre)
  * - API_KEY: headerName + secret (anahtar)
+ * - OAUTH2_CLIENT_CREDENTIALS: tokenUrl + username (client id) + secret (client secret); scope isteğe bağlı
  *
  * secret boş bırakılırsa ve tip değişmiyorsa kayıtlı sır korunur. Böylece ekran, sırrı geri
  * okuyamasa da (API onu hiç döndürmez) kullanıcı adını değiştirip kaydedebilir.
@@ -26,7 +27,13 @@ public record CredentialRequest(
         String headerName,
 
         @Size(max = 4000, message = "Secret en fazla 4000 karakter olabilir")
-        String secret
+        String secret,
+
+        @Size(max = 500, message = "Token adresi en fazla 500 karakter olabilir")
+        String tokenUrl,
+
+        @Size(max = 500, message = "Scope en fazla 500 karakter olabilir")
+        String scope
 ) {
 
     /**
@@ -36,6 +43,6 @@ public record CredentialRequest(
     @Override
     public String toString() {
         return "CredentialRequest[authType=" + authType + ", username=" + username
-                + ", headerName=" + headerName + ", secret=" + (secret == null ? "null" : "****") + "]";
+                + ", headerName=" + headerName + ", tokenUrl=" + tokenUrl + ", scope=" + scope + ", secret=" + (secret == null ? "null" : "****") + "]";
     }
 }

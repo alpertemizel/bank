@@ -20,6 +20,12 @@
       "port": 8081
     },
     {
+      "name": "backend-verify-loopback",
+      "runtimeExecutable": "C:/Users/Alper Pc/IdeaProjects/demirbank/mvnw.cmd",
+      "runtimeArgs": ["spring-boot:run", "-Dspring-boot.run.arguments=--server.port=8081 --testhub.outbound.allow-loopback=true --testhub.outbound.allowed-hosts=127.0.0.1"],
+      "port": 8081
+    },
+    {
       "name": "frontend-verify",
       "runtimeExecutable": "cmd",
       "runtimeArgs": ["/c", "set BACKEND_URL=http://localhost:8081&& npm --prefix frontend run dev -- --port 5174 --strictPort --bypass-lock"],
