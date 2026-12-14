@@ -1,34 +1,19 @@
-import {
-  ChartColumn,
-  FolderKanban,
-  LayoutDashboard,
-  ListChecks,
-  Play,
-  Settings,
-  ShieldCheck,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
+import { FolderKanban, LayoutDashboard, ShieldCheck, X, type LucideIcon } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router'
 
 // Sol menü. Şablondaki sidebar.hbs'nin React hali.
 //
 // Menü öğeleri bir dizi olarak tanımlı; JSX'te .map() ile çiziliyor (Handlebars'taki {{#each}} karşılığı).
-// "to" alanı olmayan öğeler henüz yazılmamış ekranlar: tıklanamaz, soluk görünür.
+// Yalnızca sayfası olan öğeler menüde; yeni bir ekran yazıldığında buraya bir satır eklenir.
 // match: öğe hangi adreslerde seçili görünsün (verilmezse NavLink'in kendi kuralı: adres "to" ile başlıyorsa).
-type NavItem = { name: string; icon: LucideIcon; to?: string; match?: (pathname: string) => boolean }
+type NavItem = { name: string; icon: LucideIcon; to: string; match?: (pathname: string) => boolean }
 
 const mainNav: NavItem[] = [
   { name: 'Dashboard', icon: LayoutDashboard, to: '/dashboard' },
   // "/" her adresin başı olduğu için kendi kuralı var: ana sayfa ve proje detayı (/projects/3).
   { name: 'Projeler', icon: FolderKanban, to: '/', match: (p) => p === '/' || p.startsWith('/projects/') },
-  { name: 'Test senaryoları', icon: ListChecks },
-  { name: 'Koşumlar', icon: Play },
-  { name: 'Raporlar', icon: ChartColumn },
   { name: 'Denetim kaydı', icon: ShieldCheck, to: '/audit' },
 ]
-
-const bottomNav: NavItem[] = [{ name: 'Ayarlar', icon: Settings }]
 
 type SidebarProps = {
   open: boolean // mobilde menü açık mı? (geniş ekranda menü hep görünür)
@@ -53,8 +38,6 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
 
         <nav className="flex grow flex-col overflow-y-auto px-4 pb-6">
           <NavList items={mainNav} onNavigate={onClose} />
-          <hr className="my-4 border-subtle" />
-          <NavList items={bottomNav} onNavigate={onClose} />
         </nav>
       </div>
     </aside>
@@ -65,35 +48,23 @@ function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate: () => vo
   const { pathname } = useLocation()
   return (
     <div className="list-group gap-1 bg-transparent">
-      {items.map(({ name, icon: Icon, to, match }) =>
-        to ? (
-          // NavLink: Link'in, "şu an bu adresteyim" bilgisini bilen hali. className'e fonksiyon verirsek
-          // isActive değerine göre farklı sınıf döndürebiliriz. Öğenin kendi "match" kuralı varsa o geçerli.
-          <NavLink
-            key={name}
-            to={to}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              `list-group-item list-group-item-action flex items-center gap-3 rounded-lg border-0 py-2.5 text-sm ${
-                (match ? match(pathname) : isActive) ? 'active font-medium hover:bg-primary-lighter' : 'text-muted'
-              }`
-            }
-          >
-            <Icon size={18} />
-            {name}
-          </NavLink>
-        ) : (
-          <span
-            key={name}
-            className="list-group-item disabled flex items-center gap-3 rounded-lg border-0 py-2.5 text-sm"
-            aria-disabled="true"
-            title="Yakında"
-          >
-            <Icon size={18} />
-            {name}
-          </span>
-        ),
-      )}
+      {items.map(({ name, icon: Icon, to, match }) => (
+        // NavLink: Link'in, "şu an bu adresteyim" bilgisini bilen hali. className'e fonksiyon verirsek
+        // isActive değerine göre farklı sınıf döndürebiliriz. Öğenin kendi "match" kuralı varsa o geçerli.
+        <NavLink
+          key={name}
+          to={to}
+          onClick={onNavigate}
+          className={({ isActive }) =>
+            `list-group-item list-group-item-action flex items-center gap-3 rounded-lg border-0 py-2.5 text-sm ${
+              (match ? match(pathname) : isActive) ? 'active font-medium hover:bg-primary-lighter' : 'text-muted'
+            }`
+          }
+        >
+          <Icon size={18} />
+          {name}
+        </NavLink>
+      ))}
     </div>
   )
 }
