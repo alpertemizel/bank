@@ -15,6 +15,7 @@ const actionLabels: Record<AuditAction, string> = {
   CREDENTIAL_DELETE: 'Kimlik bilgisi sildi',
   RUN: 'Çalıştırdı',
   SEND: 'İstek gönderdi',
+  PURGE: 'Eski kayıtları sildi',
 }
 
 // Renk, işlemin "ağırlığını" gösterir: silme kırmızı, sırla ilgili işlemler sarı, çalıştırma mavi.
@@ -27,6 +28,7 @@ const actionBadges: Record<AuditAction, string> = {
   CREDENTIAL_DELETE: 'badge-subtle-warning',
   RUN: 'badge-subtle-info',
   SEND: 'badge-subtle-info',
+  PURGE: 'badge-subtle-danger',
 }
 
 const targetLabels: Record<AuditTargetType, string> = {
@@ -37,6 +39,7 @@ const targetLabels: Record<AuditTargetType, string> = {
   SCENARIO: 'Senaryo',
   TEST_SUITE: 'Takım',
   EXPLORER_REQUEST: 'Explorer isteği',
+  RUN_HISTORY: 'Çalıştırma geçmişi',
 }
 
 // Denetim kaydı ("/audit"): kim, ne zaman, hangi projede neyi değiştirdi ya da çalıştırdı.

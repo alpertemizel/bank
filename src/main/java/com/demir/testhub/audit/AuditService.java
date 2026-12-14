@@ -46,7 +46,22 @@ public class AuditService {
     @Transactional
     public void record(Long projectId, AuditAction action, AuditTargetType targetType, Long targetId,
                        String targetName, String details) {
-        auditEventRepository.save(new AuditEvent(Instant.now(), currentActor.name(), projectId, action, targetType,
+        save(currentActor.name(), projectId, action, targetType, targetId, targetName, details);
+    }
+
+    /**
+     * Uygulamanın kendiliğinden yaptığı bir işlem (zamanlanmış görev). İşlemi yapan "sistem" yazılır;
+     * ortada bir HTTP isteği ya da oturum açmış kullanıcı yoktur.
+     */
+    @Transactional
+    public void recordSystem(Long projectId, AuditAction action, AuditTargetType targetType, Long targetId,
+                             String targetName, String details) {
+        save(CurrentActor.SYSTEM, projectId, action, targetType, targetId, targetName, details);
+    }
+
+    private void save(String actor, Long projectId, AuditAction action, AuditTargetType targetType, Long targetId,
+                      String targetName, String details) {
+        auditEventRepository.save(new AuditEvent(Instant.now(), actor, projectId, action, targetType,
                 targetId, truncate(targetName, MAX_NAME_LENGTH),
                 // İkinci savunma hattı: çağıran unutsa bile kart numarası / CVV kayda düz yazılmasın.
                 truncate(CardDataMasker.mask(details), MAX_DETAILS_LENGTH)));

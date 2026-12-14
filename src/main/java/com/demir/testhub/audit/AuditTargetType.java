@@ -9,5 +9,7 @@ public enum AuditTargetType {
     SCENARIO,
     TEST_SUITE,
     /** API Explorer isteği (kalıcı bir kaydı yok, target_id boş) */
-    EXPLORER_REQUEST
+    EXPLORER_REQUEST,
+    /** Çalıştırma geçmişinin bütünü (tek bir kayıt değil, target_id boş) */
+    RUN_HISTORY
 }

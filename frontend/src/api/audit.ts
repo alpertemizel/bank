@@ -10,6 +10,7 @@ export type AuditAction =
   | 'CREDENTIAL_DELETE'
   | 'RUN'
   | 'SEND'
+  | 'PURGE'
 
 export type AuditTargetType =
   | 'PROJECT'
@@ -19,6 +20,7 @@ export type AuditTargetType =
   | 'SCENARIO'
   | 'TEST_SUITE'
   | 'EXPLORER_REQUEST'
+  | 'RUN_HISTORY'
 
 // projectId: proje sonradan silinmiş olabilir; o zaman proje listesinde karşılığı bulunmaz.
 export type AuditEvent = {

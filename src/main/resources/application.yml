@@ -52,6 +52,11 @@ testhub:
     max-concurrent-runs-per-project: 3  # tek projede aynı anda; doluysa 429 "biraz sonra tekrar deneyin"
     max-run-duration: 10m               # senaryo/takım toplam süresi; aşılınca kalan testler çalışmaz
     max-request-size: 6MB               # TestHub'a gelen istek gövdesi (multipart max-request-size ile aynı)
+  # Çalıştırma geçmişinin saklanması (bkz. HistoryProperties, RunHistoryCleanup).
+  # Denetim kaydı bu kurala tabi değil; o hiç silinmez.
+  history:
+    retention: 90d              # bundan eski çalıştırma kayıtları silinir (birimsiz "90" da 90 gün demek)
+    cleanup-cron: "0 30 3 * * *" # her gece 03:30 (saniye dakika saat gün ay haftagünü); "-" kapatır
   crypto:
     # Ortam token/şifrelerini şifreleyen AES-256 anahtarı (Base64, 32 bayt). Bkz. SecretCipher.
     # Sunucularda TESTHUB_CRYPTO_KEY ortam değişkeni ZORUNLU. ":" sonrası yalnızca yerel geliştirme

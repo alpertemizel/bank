@@ -14,6 +14,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Duration;
+import java.time.Instant;
+
 /**
  * Çalıştırma geçmişi: kaydetme ve okuma.
  *
@@ -106,6 +109,30 @@ public class RunHistoryService {
         RunRecord record = runRecordRepository.findByIdAndProjectId(id, projectId)
                 .orElseThrow(() -> new NotFoundException("Çalıştırma kaydı bulunamadı: " + id));
         return new RunDetailResponse(RunSummaryResponse.from(record), record.getResult());
+    }
+
+    /**
+     * Saklama süresi dolan kayıtları siler (bkz. RunHistoryCleanup). Silme ve denetim satırı aynı
+     * transaction'da: ya ikisi birden olur ya hiçbiri.
+     *
+     * @param cutoff    bu andan ÖNCE başlamış çalıştırmalar silinir
+     * @param retention denetim kaydına yazmak için ayarlı saklama süresi
+     * @return silinen kayıt sayısı
+     */
+    @Transactional
+    public int purgeOlderThan(Instant cutoff, Duration retention) {
+        int deleted = runRecordRepository.deleteStartedBefore(cutoff);
+        // Hiçbir şey silinmediyse her gece boş bir denetim satırı yazmıyoruz.
+        if (deleted > 0) {
+            auditService.recordSystem(null, AuditAction.PURGE, AuditTargetType.RUN_HISTORY, null,
+                    "Çalıştırma geçmişi", "Saklama süresi " + describe(retention) + "; " + cutoff + " öncesi "
+                            + deleted + " çalıştırma kaydı silindi");
+        }
+        return deleted;
+    }
+
+    private static String describe(Duration retention) {
+        return retention.toHours() % 24 == 0 ? retention.toDays() + " gün" : retention.toHours() + " saat";
     }
 
     private void requireProject(Long projectId) {

@@ -13,5 +13,7 @@ public enum AuditAction {
     /** Test / senaryo / takım çalıştırma */
     RUN,
     /** API Explorer'dan elle istek gönderme */
-    SEND
+    SEND,
+    /** Saklama süresi dolan kayıtların otomatik silinmesi (uygulamanın kendisi yapar) */
+    PURGE
 }
