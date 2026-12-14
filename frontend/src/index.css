@@ -78,3 +78,27 @@ tr.deprecated code {
 .card {
   --viz-surface: var(--card-bg);
 }
+
+/* ---------- Ana renk (primary): kurum kırmızısı ----------
+ * Hummingbird varsayılanı mavi. Butonlar, linkler, odak çizgileri, aktif menü vb. hepsi --color-primary
+ * değişkenlerini kullandığı için mavi → kırmızı geçişi burada tek yerden yapılır. #CE1E2C logodaki renk.
+ * Bu kurallar @layer içinde değil; bu yüzden kütüphanenin (layer içindeki) değerlerini ezer.
+ */
+:root {
+  --color-primary-lighter: #fdecee;
+  --color-primary-light: #e8616b;
+  --color-primary: #ce1e2c;
+  --color-primary-dark: #a8141f;
+  --color-primary-darker: #5c0a10;
+  --viz-series-1: #ce1e2c;
+  --viz-series-2: #5b6b7c; /* kırmızının yanında turuncu ayırt edilmez; ikinci seri gri-mavi */
+}
+.dark {
+  --color-primary-lighter: #3d0d12;
+  --color-primary-light: #a8141f;
+  --color-primary: #ef5a63;
+  --color-primary-dark: #f58a90;
+  --color-primary-darker: #fde2e4;
+  --viz-series-1: #ef5a63;
+  --viz-series-2: #9aaabb;
+}

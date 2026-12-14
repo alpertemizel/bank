@@ -1,6 +1,5 @@
 import {
   ChartColumn,
-  FlaskConical,
   FolderKanban,
   LayoutDashboard,
   ListChecks,
@@ -102,9 +101,8 @@ function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate: () => vo
 function Logo() {
   return (
     <NavLink to="/" className="flex items-center gap-2 text-xl font-bold text-default no-underline">
-      <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-white">
-        <FlaskConical size={20} />
-      </span>
+      {/* public/ klasöründeki dosyalar sitenin kökünden sunulur: public/logo.svg → /logo.svg */}
+      <img src="/logo.svg" alt="" className="size-9" />
       Demir TestHub
     </NavLink>
   )
