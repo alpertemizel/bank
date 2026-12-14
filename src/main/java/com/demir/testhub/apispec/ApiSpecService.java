@@ -1,5 +1,8 @@
 package com.demir.testhub.apispec;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
@@ -28,13 +31,15 @@ public class ApiSpecService {
     private final ApiEndpointRepository apiEndpointRepository;
     private final ProjectRepository projectRepository;
     private final OpenApiSpecParser parser;
+    private final AuditService auditService;
 
     public ApiSpecService(ApiSpecRepository apiSpecRepository, ApiEndpointRepository apiEndpointRepository,
-                          ProjectRepository projectRepository, OpenApiSpecParser parser) {
+                          ProjectRepository projectRepository, OpenApiSpecParser parser, AuditService auditService) {
         this.apiSpecRepository = apiSpecRepository;
         this.apiEndpointRepository = apiEndpointRepository;
         this.projectRepository = projectRepository;
         this.parser = parser;
+        this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
@@ -86,12 +91,16 @@ public class ApiSpecService {
         // flush: INSERT'leri şimdi veritabanına gönder ki createdAt dolu dönsün
         // ve olası bir kısıt hatası bu metot içinde ortaya çıksın.
         apiSpecRepository.flush();
+        auditService.record(projectId, AuditAction.IMPORT, AuditTargetType.API_SPEC, spec.getId(), parsed.title(),
+                "Sürüm: " + parsed.version() + "; " + endpoints.size() + " endpoint; dosya: " + file.getOriginalFilename());
         return ApiSpecResponse.from(spec, endpoints.size());
     }
 
     /** Spec silinince endpoint'leri de veritabanındaki ON DELETE CASCADE ile silinir. */
     public void delete(Long projectId, Long id) {
-        apiSpecRepository.delete(getSpec(projectId, id));
+        ApiSpec spec = getSpec(projectId, id);
+        apiSpecRepository.delete(spec);
+        auditService.record(projectId, AuditAction.DELETE, AuditTargetType.API_SPEC, id, spec.getTitle(), null);
     }
 
     private static String readContent(MultipartFile file) {

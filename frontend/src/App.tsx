@@ -1,5 +1,6 @@
 import { Link, Route, Routes } from 'react-router'
 import Layout from './layout/Layout'
+import AuditPage from './pages/AuditPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
 import ProjectsPage from './pages/ProjectsPage'
 
@@ -14,6 +15,7 @@ export default function App() {
       <Route element={<Layout />}>
         <Route path="/" element={<ProjectsPage />} />
         <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+        <Route path="/audit" element={<AuditPage />} />
         {/* "*": yukarıdakilerin hiçbirine uymayan her adres. */}
         <Route
           path="*"

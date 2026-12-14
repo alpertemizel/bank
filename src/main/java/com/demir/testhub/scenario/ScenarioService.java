@@ -1,5 +1,9 @@
 package com.demir.testhub.scenario;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
+import com.demir.testhub.audit.Changes;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.project.Project;
@@ -28,12 +32,14 @@ public class ScenarioService {
     private final ScenarioRepository scenarioRepository;
     private final ProjectRepository projectRepository;
     private final TestCaseService testCaseService;
+    private final AuditService auditService;
 
     public ScenarioService(ScenarioRepository scenarioRepository, ProjectRepository projectRepository,
-                           TestCaseService testCaseService) {
+                           TestCaseService testCaseService, AuditService auditService) {
         this.scenarioRepository = scenarioRepository;
         this.projectRepository = projectRepository;
         this.testCaseService = testCaseService;
+        this.auditService = auditService;
     }
 
     /** Senaryo ve adımlarındaki testlerin tam hali (çalıştırma motoru için). */
@@ -73,7 +79,10 @@ public class ScenarioService {
         }
         Scenario scenario = new Scenario(project);
         Map<Long, TestCaseResponse> testCases = apply(scenario, projectId, name, request);
-        return toResponse(scenarioRepository.save(scenario), testCases);
+        Scenario saved = scenarioRepository.save(scenario);
+        auditService.record(projectId, AuditAction.CREATE, AuditTargetType.SCENARIO, saved.getId(), name,
+                saved.getTestCaseIds().size() + " test");
+        return toResponse(saved, testCases);
     }
 
     public ScenarioResponse update(Long projectId, Long id, ScenarioRequest request) {
@@ -82,12 +91,22 @@ public class ScenarioService {
         if (scenarioRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
             throw new ConflictException("Bu projede bu isimde bir senaryo zaten var: " + name);
         }
+        String oldName = scenario.getName();
+        // List.copyOf: apply() listeyi değiştirmeden önce eski halinin kopyası.
+        List<Long> oldIds = List.copyOf(scenario.getTestCaseIds());
         Map<Long, TestCaseResponse> testCases = apply(scenario, projectId, name, request);
+        String changes = new Changes()
+                .add("Ad", oldName, name)
+                .add("Test sırası", oldIds, scenario.getTestCaseIds())
+                .summary();
+        auditService.record(projectId, AuditAction.UPDATE, AuditTargetType.SCENARIO, id, name, changes);
         return toResponse(scenarioRepository.saveAndFlush(scenario), testCases);
     }
 
     public void delete(Long projectId, Long id) {
-        scenarioRepository.delete(getScenario(projectId, id));
+        Scenario scenario = getScenario(projectId, id);
+        scenarioRepository.delete(scenario);
+        auditService.record(projectId, AuditAction.DELETE, AuditTargetType.SCENARIO, id, scenario.getName(), null);
     }
 
     /** İsteği doğrulayıp entity'ye yazar; adımların testlerini de döner (yanıtı kurmak için). */

@@ -1,5 +1,9 @@
 package com.demir.testhub.suite;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
+import com.demir.testhub.audit.Changes;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
@@ -30,12 +34,14 @@ public class TestSuiteService {
     private final TestSuiteRepository testSuiteRepository;
     private final ProjectRepository projectRepository;
     private final TestCaseService testCaseService;
+    private final AuditService auditService;
 
     public TestSuiteService(TestSuiteRepository testSuiteRepository, ProjectRepository projectRepository,
-                            TestCaseService testCaseService) {
+                            TestCaseService testCaseService, AuditService auditService) {
         this.testSuiteRepository = testSuiteRepository;
         this.projectRepository = projectRepository;
         this.testCaseService = testCaseService;
+        this.auditService = auditService;
     }
 
     /** Takım ve testlerinin tam hali (çalıştırma motoru için). */
@@ -75,7 +81,10 @@ public class TestSuiteService {
         }
         TestSuite suite = new TestSuite(project);
         Map<Long, TestCaseResponse> testCases = apply(suite, projectId, name, request);
-        return toResponse(testSuiteRepository.save(suite), testCases);
+        TestSuite saved = testSuiteRepository.save(suite);
+        auditService.record(projectId, AuditAction.CREATE, AuditTargetType.TEST_SUITE, saved.getId(), name,
+                saved.getTestCaseIds().size() + " test");
+        return toResponse(saved, testCases);
     }
 
     public TestSuiteResponse update(Long projectId, Long id, TestSuiteRequest request) {
@@ -84,12 +93,22 @@ public class TestSuiteService {
         if (testSuiteRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
             throw new ConflictException("Bu projede bu isimde bir takım zaten var: " + name);
         }
+        String oldName = suite.getName();
+        // List.copyOf: apply() listeyi değiştirmeden önce eski halinin kopyası.
+        List<Long> oldIds = List.copyOf(suite.getTestCaseIds());
         Map<Long, TestCaseResponse> testCases = apply(suite, projectId, name, request);
+        String changes = new Changes()
+                .add("Ad", oldName, name)
+                .add("Test sırası", oldIds, suite.getTestCaseIds())
+                .summary();
+        auditService.record(projectId, AuditAction.UPDATE, AuditTargetType.TEST_SUITE, id, name, changes);
         return toResponse(testSuiteRepository.saveAndFlush(suite), testCases);
     }
 
     public void delete(Long projectId, Long id) {
-        testSuiteRepository.delete(getSuite(projectId, id));
+        TestSuite suite = getSuite(projectId, id);
+        testSuiteRepository.delete(suite);
+        auditService.record(projectId, AuditAction.DELETE, AuditTargetType.TEST_SUITE, id, suite.getName(), null);
     }
 
     /** İsteği doğrulayıp entity'ye yazar; testleri de döner (yanıtı kurmak için). */

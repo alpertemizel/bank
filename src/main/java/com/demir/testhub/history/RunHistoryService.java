@@ -1,5 +1,8 @@
 package com.demir.testhub.history;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.project.ProjectRepository;
@@ -31,12 +34,14 @@ public class RunHistoryService {
     // Spring Boot'un HTTP yanıtları için kullandığı JSON çeviricisi. Aynısını kullanıyoruz ki saklanan
     // JSON, ekrana dönen JSON'la birebir aynı biçimde olsun (tarih biçimi, alan adları...).
     private final JsonMapper jsonMapper;
+    private final AuditService auditService;
 
     public RunHistoryService(RunRecordRepository runRecordRepository, ProjectRepository projectRepository,
-                             JsonMapper jsonMapper) {
+                             JsonMapper jsonMapper, AuditService auditService) {
         this.runRecordRepository = runRecordRepository;
         this.projectRepository = projectRepository;
         this.jsonMapper = jsonMapper;
+        this.auditService = auditService;
     }
 
     @Transactional
@@ -47,7 +52,22 @@ public class RunHistoryService {
                 run.targetId(), run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(),
                 run.durationMs(), run.passed(), run.passedCount(), run.totalCount(),
                 jsonMapper.writeValueAsString(run.result()));
-        return runRecordRepository.save(record).getId();
+        Long id = runRecordRepository.save(record).getId();
+        // Her kayıtlı çalıştırma denetim kaydına da düşer, aynı transaction'da. Ayrıntılı sonuç burada
+        // değil geçmişte (run_record); denetim kaydı yalnızca "kim, neyi, hangi ortamda çalıştırdı" der.
+        String outcome = run.passed() ? "GEÇTİ" : "KALDI";
+        auditService.record(run.projectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(), run.targetName(),
+                "Ortam: " + run.environmentName() + "; " + outcome + " (" + run.passedCount() + "/" + run.totalCount()
+                        + "); çalıştırma #" + id);
+        return id;
+    }
+
+    private static AuditTargetType targetType(RunKind kind) {
+        return switch (kind) {
+            case TEST -> AuditTargetType.TEST_CASE;
+            case SCENARIO -> AuditTargetType.SCENARIO;
+            case SUITE -> AuditTargetType.TEST_SUITE;
+        };
     }
 
     /**

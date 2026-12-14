@@ -5,6 +5,7 @@ import {
   ListChecks,
   Play,
   Settings,
+  ShieldCheck,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -21,6 +22,7 @@ const mainNav: NavItem[] = [
   { name: 'Test senaryoları', icon: ListChecks },
   { name: 'Koşumlar', icon: Play },
   { name: 'Raporlar', icon: ChartColumn },
+  { name: 'Denetim kaydı', icon: ShieldCheck, to: '/audit' },
 ]
 
 const bottomNav: NavItem[] = [{ name: 'Ayarlar', icon: Settings }]

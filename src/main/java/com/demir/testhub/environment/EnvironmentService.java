@@ -1,5 +1,9 @@
 package com.demir.testhub.environment;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
+import com.demir.testhub.audit.Changes;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.outbound.UrlGuard;
@@ -25,12 +29,14 @@ public class EnvironmentService {
     private final EnvironmentRepository environmentRepository;
     private final ProjectRepository projectRepository;
     private final UrlGuard urlGuard;
+    private final AuditService auditService;
 
     public EnvironmentService(EnvironmentRepository environmentRepository, ProjectRepository projectRepository,
-                              UrlGuard urlGuard) {
+                              UrlGuard urlGuard, AuditService auditService) {
         this.environmentRepository = environmentRepository;
         this.projectRepository = projectRepository;
         this.urlGuard = urlGuard;
+        this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
@@ -56,6 +62,8 @@ public class EnvironmentService {
         }
         Environment saved = environmentRepository.save(
                 new Environment(project, name, normalizeBaseUrl(request.baseUrl())));
+        auditService.record(projectId, AuditAction.CREATE, AuditTargetType.ENVIRONMENT, saved.getId(), name,
+                "Adres: " + saved.getBaseUrl());
         return EnvironmentResponse.from(saved);
     }
 
@@ -65,13 +73,22 @@ public class EnvironmentService {
         if (environmentRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
             throw new ConflictException("Bu projede bu isimde bir ortam zaten var: " + name);
         }
+        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        // Adres değişikliği güvenlik açısından önemli (istekler artık başka yere gidiyor); eski ve yeni değer kayda geçer.
+        String changes = new Changes()
+                .add("Ad", environment.getName(), name)
+                .add("Adres", environment.getBaseUrl(), baseUrl)
+                .summary();
         environment.setName(name);
-        environment.setBaseUrl(normalizeBaseUrl(request.baseUrl()));
+        environment.setBaseUrl(baseUrl);
+        auditService.record(projectId, AuditAction.UPDATE, AuditTargetType.ENVIRONMENT, id, name, changes);
         return EnvironmentResponse.from(environmentRepository.saveAndFlush(environment));
     }
 
     public void delete(Long projectId, Long id) {
-        environmentRepository.delete(getEnvironment(projectId, id));
+        Environment environment = getEnvironment(projectId, id);
+        environmentRepository.delete(environment);
+        auditService.record(projectId, AuditAction.DELETE, AuditTargetType.ENVIRONMENT, id, environment.getName(), null);
     }
 
     private void ensureProjectExists(Long projectId) {

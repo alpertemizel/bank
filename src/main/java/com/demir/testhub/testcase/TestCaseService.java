@@ -1,5 +1,9 @@
 package com.demir.testhub.testcase;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
+import com.demir.testhub.audit.Changes;
 import com.demir.testhub.apispec.ApiEndpoint;
 import com.demir.testhub.apispec.ApiEndpointRepository;
 import com.demir.testhub.common.ConflictException;
@@ -35,12 +39,14 @@ public class TestCaseService {
     private final TestCaseRepository testCaseRepository;
     private final ProjectRepository projectRepository;
     private final ApiEndpointRepository apiEndpointRepository;
+    private final AuditService auditService;
 
     public TestCaseService(TestCaseRepository testCaseRepository, ProjectRepository projectRepository,
-                           ApiEndpointRepository apiEndpointRepository) {
+                           ApiEndpointRepository apiEndpointRepository, AuditService auditService) {
         this.testCaseRepository = testCaseRepository;
         this.projectRepository = projectRepository;
         this.apiEndpointRepository = apiEndpointRepository;
+        this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
@@ -76,7 +82,10 @@ public class TestCaseService {
         }
         TestCase testCase = new TestCase(project);
         apply(testCase, projectId, name, request);
-        return TestCaseResponse.from(testCaseRepository.save(testCase));
+        TestCase saved = testCaseRepository.save(testCase);
+        auditService.record(projectId, AuditAction.CREATE, AuditTargetType.TEST_CASE, saved.getId(), name,
+                saved.getHttpMethod() + " " + saved.getPath());
+        return TestCaseResponse.from(saved);
     }
 
     public TestCaseResponse update(Long projectId, Long id, TestCaseRequest request) {
@@ -85,7 +94,16 @@ public class TestCaseService {
         if (testCaseRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
             throw new ConflictException("Bu projede bu isimde bir test zaten var: " + name);
         }
+        String oldName = testCase.getName();
+        String oldRequest = testCase.getHttpMethod() + " " + testCase.getPath();
         apply(testCase, projectId, name, request);
+        // Başlık, gövde ve doğrulamaların ayrıntısı kayda girmez (uzun olabilir, gövdede hassas veri olabilir);
+        // ad ve istek satırı yeter.
+        String changes = new Changes()
+                .add("Ad", oldName, name)
+                .add("İstek", oldRequest, testCase.getHttpMethod() + " " + testCase.getPath())
+                .summaryOr("Ad ve istek satırı aynı; başlık, gövde ya da doğrulamalar güncellendi");
+        auditService.record(projectId, AuditAction.UPDATE, AuditTargetType.TEST_CASE, id, name, changes);
         // saveAndFlush: updatedAt'in yanıtta güncel görünmesi için değişikliği hemen veritabanına yaz.
         return TestCaseResponse.from(testCaseRepository.saveAndFlush(testCase));
     }
@@ -101,6 +119,7 @@ public class TestCaseService {
             throw new ConflictException("Bu test bir takımda kullanılıyor. Önce takımdan çıkarın.");
         }
         testCaseRepository.delete(testCase);
+        auditService.record(projectId, AuditAction.DELETE, AuditTargetType.TEST_CASE, id, testCase.getName(), null);
     }
 
     /** İsteği doğrulayıp entity'ye yazar. create ve update aynı kuralları kullansın diye tek yerde. */

@@ -1,5 +1,9 @@
 package com.demir.testhub.project;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
+import com.demir.testhub.audit.Changes;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
 import org.springframework.data.domain.Sort;
@@ -21,10 +25,12 @@ import java.util.List;
 public class ProjectService {
 
     private final ProjectRepository projectRepository;
+    private final AuditService auditService;
 
     // Constructor injection: Spring, ProjectRepository nesnesini buraya kendisi verir.
-    public ProjectService(ProjectRepository projectRepository) {
+    public ProjectService(ProjectRepository projectRepository, AuditService auditService) {
         this.projectRepository = projectRepository;
+        this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
@@ -45,6 +51,7 @@ public class ProjectService {
             throw new ConflictException("Bu isimde bir proje zaten var: " + name);
         }
         Project saved = projectRepository.save(new Project(name, request.description()));
+        auditService.record(saved.getId(), AuditAction.CREATE, AuditTargetType.PROJECT, saved.getId(), name, null);
         return ProjectResponse.from(saved);
     }
 
@@ -54,8 +61,14 @@ public class ProjectService {
         if (projectRepository.existsByNameAndIdNot(name, id)) {
             throw new ConflictException("Bu isimde bir proje zaten var: " + name);
         }
+        // Değişiklik özeti, alanlar değişmeden ÖNCE hazırlanır (eski değerler lazım).
+        String changes = new Changes()
+                .add("Ad", project.getName(), name)
+                .add("Açıklama", project.getDescription(), request.description())
+                .summary();
         project.setName(name);
         project.setDescription(request.description());
+        auditService.record(id, AuditAction.UPDATE, AuditTargetType.PROJECT, id, name, changes);
         // saveAndFlush: UPDATE'i hemen veritabanına gönderir; böylece @UpdateTimestamp
         // yeni updatedAt değerini yanıt oluşturulmadan önce doldurmuş olur.
         return ProjectResponse.from(projectRepository.saveAndFlush(project));
@@ -65,6 +78,8 @@ public class ProjectService {
         Project project = getProject(id);
         // V1__init.sql'deki ON DELETE CASCADE sayesinde projenin ortamları da silinir.
         projectRepository.delete(project);
+        // Kayıt projeyle birlikte silinmez (audit_event'te yabancı anahtar yok).
+        auditService.record(id, AuditAction.DELETE, AuditTargetType.PROJECT, id, project.getName(), null);
     }
 
     /** Ortak yardımcı: projeyi bul, yoksa 404'e dönüşecek exception fırlat. */

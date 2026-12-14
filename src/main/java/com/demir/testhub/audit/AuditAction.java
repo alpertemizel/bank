@@ -1,0 +1,17 @@
+package com.demir.testhub.audit;
+
+/** Denetim kaydındaki işlem türü. Veritabanına adıyla (ör. "CREDENTIAL_SET") yazılır. */
+public enum AuditAction {
+    CREATE,
+    UPDATE,
+    DELETE,
+    /** OpenAPI tanımı yükleme */
+    IMPORT,
+    /** Ortama kimlik bilgisi (token/şifre/anahtar) kaydetme ya da değiştirme. Sırrın kendisi yazılmaz. */
+    CREDENTIAL_SET,
+    CREDENTIAL_DELETE,
+    /** Test / senaryo / takım çalıştırma */
+    RUN,
+    /** API Explorer'dan elle istek gönderme */
+    SEND
+}

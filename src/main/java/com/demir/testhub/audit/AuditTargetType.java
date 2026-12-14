@@ -1,0 +1,13 @@
+package com.demir.testhub.audit;
+
+/** İşlemin yapıldığı şeyin türü. */
+public enum AuditTargetType {
+    PROJECT,
+    ENVIRONMENT,
+    API_SPEC,
+    TEST_CASE,
+    SCENARIO,
+    TEST_SUITE,
+    /** API Explorer isteği (kalıcı bir kaydı yok, target_id boş) */
+    EXPLORER_REQUEST
+}

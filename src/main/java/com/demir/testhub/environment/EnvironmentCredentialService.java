@@ -1,5 +1,8 @@
 package com.demir.testhub.environment;
 
+import com.demir.testhub.audit.AuditAction;
+import com.demir.testhub.audit.AuditService;
+import com.demir.testhub.audit.AuditTargetType;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.crypto.SecretCipher;
 import org.springframework.http.HttpHeaders;
@@ -37,13 +40,15 @@ public class EnvironmentCredentialService {
     private final EnvironmentService environmentService;
     private final EnvironmentRepository environmentRepository;
     private final SecretCipher secretCipher;
+    private final AuditService auditService;
 
     public EnvironmentCredentialService(EnvironmentService environmentService,
                                         EnvironmentRepository environmentRepository,
-                                        SecretCipher secretCipher) {
+                                        SecretCipher secretCipher, AuditService auditService) {
         this.environmentService = environmentService;
         this.environmentRepository = environmentRepository;
         this.secretCipher = secretCipher;
+        this.auditService = auditService;
     }
 
     public EnvironmentResponse save(Long projectId, Long environmentId, CredentialRequest request) {
@@ -82,6 +87,10 @@ public class EnvironmentCredentialService {
         }
 
         environment.setCredential(type, username, headerName, encrypted, masked);
+        // Kayda yalnızca tür ve "sır değişti mi" yazılır; sırrın kendisi ya da maskeli hali YAZILMAZ.
+        boolean secretChanged = secret != null && !secret.isEmpty();
+        auditService.record(projectId, AuditAction.CREDENTIAL_SET, AuditTargetType.ENVIRONMENT, environmentId,
+                environment.getName(), "Tür: " + type + (secretChanged ? "; sır değiştirildi" : "; sır korundu"));
         return EnvironmentResponse.from(environmentRepository.saveAndFlush(environment));
     }
 
@@ -90,6 +99,8 @@ public class EnvironmentCredentialService {
         // @Transactional: metot bitince Hibernate değişen alanları kendisi UPDATE eder ("dirty checking");
         // save() çağırmaya gerek yok.
         environment.clearCredential();
+        auditService.record(projectId, AuditAction.CREDENTIAL_DELETE, AuditTargetType.ENVIRONMENT, environmentId,
+                environment.getName(), null);
     }
 
     /**
