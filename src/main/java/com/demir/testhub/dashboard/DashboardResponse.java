@@ -20,10 +20,9 @@ public record DashboardResponse(
         String timeZone,
         Summary summary,
         TestStatus tests,
+        Previous previous,
         List<DayPoint> daily,
-        List<ProjectHealth> projects,
-        List<FailingTest> failingTests,
-        List<RecentRun> recentRuns
+        List<TargetStatus> targets
 ) {
 
     /**
@@ -50,17 +49,25 @@ public record DashboardResponse(
     public record DayPoint(LocalDate date, long passed, long failed, Long avgResponseMs, Long p95ResponseMs) {
     }
 
-    /** Bir projenin (uygulamanın: PayHub, Titan...) dönemdeki çalıştırmaları. */
-    public record ProjectHealth(Long projectId, String name, long runs, long passed, long failed) {
+    /**
+     * Bir önceki, aynı uzunluktaki dönem (ör. son 7 gün için ondan önceki 7 gün). Ekran kutucuklarda "▲3" gibi
+     * değişimi gösterir: sayı tek başına iyi mi kötü mü söylemez, önceki dönemle karşılaştırınca anlam kazanır.
+     */
+    public record Previous(long totalRuns, Double successRate, Long p95ResponseMs, int failingTests) {
     }
 
-    /** Dönemdeki son sonucu "kaldı" olan test. runId: o sonucun geçmiş kaydı (test, senaryo ya da takım). */
-    public record FailingTest(Long projectId, String projectName, Long testCaseId, String name,
-                              String environmentName, Instant lastRunAt, Long runId) {
-    }
-
-    public record RecentRun(Long id, Long projectId, String projectName, RunKind kind, String targetName,
-                            String environmentName, Instant startedAt, long durationMs, boolean passed,
-                            int passedCount, int totalCount) {
+    /**
+     * Bir senaryonun ya da test setinin durumu: dashboard'daki ana tablonun bir satırı.
+     *
+     * @param kind        SCENARIO ya da SUITE
+     * @param lastPassed  son çalıştırmanın sonucu; hiç çalışmadıysa null (last* alanları da null)
+     * @param lastScheduled son çalıştırmayı zamanlayıcı mı başlattı
+     * @param runs        dönemdeki çalıştırma sayısı; passedRuns: bunların kaçı geçti
+     * @param recent      son 10 çalıştırmanın sonucu, eskiden yeniye (dönemden bağımsız). Kararsız (bazen geçip
+     *                    bazen kalan, "flaky") senaryolar burada hemen görünür.
+     */
+    public record TargetStatus(RunKind kind, Long id, String name, Long lastRunId, Instant lastRunAt,
+                               Boolean lastPassed, Integer lastPassedCount, Integer lastTotalCount,
+                               boolean lastScheduled, long runs, long passedRuns, List<Boolean> recent) {
     }
 }

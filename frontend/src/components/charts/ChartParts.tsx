@@ -40,33 +40,6 @@ export function ChartTooltip({ title, rows, footer, x, width }: TooltipProps) {
   )
 }
 
-export type LegendItem = {
-  color: string
-  label: string
-  // Durum renklerinde renk tek başına anlam taşımasın: yanında simge.
-  icon?: ReactNode
-  // Göstergedeki işaret, grafikteki işareti taklit eder: sütun/alan için kutu, çizgi için çizgi.
-  shape: 'rect' | 'line'
-}
-
-export function ChartLegend({ items }: { items: LegendItem[] }) {
-  return (
-    <ul className="mb-3 flex list-none flex-wrap gap-4 ps-0 text-sm text-muted">
-      {items.map((item) => (
-        <li key={item.label} className="flex items-center gap-1.5">
-          {item.shape === 'rect' ? (
-            <span className="inline-block size-2.5 rounded-sm" style={{ background: item.color }} aria-hidden />
-          ) : (
-            <span className="inline-block h-0.5 w-4 rounded" style={{ background: item.color }} aria-hidden />
-          )}
-          {item.icon}
-          {item.label}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 // Her grafiğin verisi tablo olarak da okunabilsin: ekran okuyucu, renk ayırt edemeyen ya da ipucuna
 // fareyle ulaşamayan kullanıcı için. <details>: tıklayınca açılan yerleşik HTML öğesi, JavaScript gerekmez.
 export function ChartTable({ caption, headers, rows }: { caption: string; headers: string[]; rows: ReactNode[][] }) {

@@ -68,13 +68,14 @@ class DashboardControllerTests {
         // t1: önce geçti, bugün kaldı → kalan
         save(payHub, RunKind.TEST, t1, at(2, 10), true, "{\"passed\": true, \"exchange\": {\"durationMs\": 100}}");
         save(payHub, RunKind.TEST, t1, at(0, 2), false, "{\"passed\": false, \"exchange\": {\"durationMs\": 300}}");
+        // Hedef id 0: hiçbir gerçek senaryoya/sete denk gelmez (id'ler 1'den başlar).
         // Takım dün: t2 ve t1 geçti (t1'in bugünkü tek çalıştırması daha yeni, o sayılır)
-        save(payHub, RunKind.SUITE, 1, at(1, 10), true, """
+        save(payHub, RunKind.SUITE, 0, at(1, 10), true, """
                 {"results": [{"testCaseId": %d, "passed": true, "exchange": {"durationMs": 200}},
                              {"testCaseId": %d, "passed": true, "exchange": {"durationMs": 150}}]}
                 """.formatted(t2, t1));
         // Senaryo bugün: t2 kaldı (takımdan yeni → t2 kalan); t3 adımı atlandı (result null → sayılmaz)
-        save(payHub, RunKind.SCENARIO, 1, at(0, 1), false, """
+        save(payHub, RunKind.SCENARIO, 0, at(0, 1), false, """
                 {"steps": [{"testCaseId": %d, "result": {"passed": false, "exchange": {"durationMs": 400}}},
                            {"testCaseId": %d, "result": null}]}
                 """.formatted(t2, t3));
@@ -101,11 +102,6 @@ class DashboardControllerTests {
         assertThat(result).bodyJson().extractingPath("$.tests.failing").isEqualTo(2);
         assertThat(result).bodyJson().extractingPath("$.tests.notRun").isEqualTo(1);
 
-        // En yeni kalan en üstte: t1 (bugün 02:00), sonra t2 (bugün 01:00, senaryo adımı)
-        assertThat(result).bodyJson().extractingPath("$.failingTests[0].testCaseId").asNumber().isEqualTo((int) t1);
-        assertThat(result).bodyJson().extractingPath("$.failingTests[1].testCaseId").asNumber().isEqualTo((int) t2);
-        assertThat(result).bodyJson().extractingPath("$.failingTests[1].projectName").isEqualTo("PayHub");
-
         // 30 gün = 30 nokta, son nokta bugün: 2 kalan (t1 testi ve senaryo)
         assertThat(result).bodyJson().extractingPath("$.daily.length()").isEqualTo(30);
         assertThat(result).bodyJson().extractingPath("$.daily[29].date").isEqualTo(LocalDate.now(ZONE).toString());
@@ -113,15 +109,59 @@ class DashboardControllerTests {
         assertThat(result).bodyJson().extractingPath("$.daily[29].passed").isEqualTo(0);
         assertThat(result).bodyJson().extractingPath("$.daily[0].passed").isEqualTo(0);
         assertThat(result).bodyJson().extractingPath("$.daily[0].avgResponseMs").isNull();
+    }
 
-        assertThat(result).bodyJson().extractingPath("$.projects.length()").isEqualTo(2);
-        assertThat(result).bodyJson().extractingPath("$.projects[0].name").isEqualTo("PayHub");
-        assertThat(result).bodyJson().extractingPath("$.projects[0].runs").isEqualTo(5);
-        assertThat(result).bodyJson().extractingPath("$.projects[1].runs").isEqualTo(0);
+    @Test
+    void previousPeriodOfTheSameLengthIsReturnedForComparison() {
+        // 10 gün önce: son 7 günün dışında, ondan önceki 7 günün (7–13 gün önce) içinde
+        save(payHub, RunKind.TEST, t3, at(10, 10), false, "{\"passed\": false, \"exchange\": {\"durationMs\": 80}}");
 
-        assertThat(result).bodyJson().extractingPath("$.recentRuns.length()").isEqualTo(5);
-        assertThat(result).bodyJson().extractingPath("$.recentRuns[0].kind").isEqualTo("TEST");
-        assertThat(result).bodyJson().extractingPath("$.recentRuns[0].passed").isEqualTo(false);
+        MvcTestResult week = mvc.get().uri("/api/dashboard?days=7&tz=Europe/Istanbul").exchange();
+
+        assertThat(week).bodyJson().extractingPath("$.summary.totalRuns").isEqualTo(5);
+        assertThat(week).bodyJson().extractingPath("$.previous.totalRuns").isEqualTo(1);
+        assertThat(week).bodyJson().extractingPath("$.previous.successRate").isEqualTo(0.0);
+        assertThat(week).bodyJson().extractingPath("$.previous.p95ResponseMs").isEqualTo(80);
+        assertThat(week).bodyJson().extractingPath("$.previous.failingTests").isEqualTo(1);
+    }
+
+    @Test
+    void scenariosAndSuitesAreListedFailingFirstWithTheirLastTenResults() {
+        long scenario = create("/api/scenarios", "Ödeme akışı", t1, t2);
+        long suite = create("/api/test-suites", "Ödeme seti", t1, t3);
+        long idle = create("/api/scenarios", "Hiç çalışmayan", t3);
+        // Senaryo 11 gün boyunca her gün bir kez: çift günlerde geçti, dün (1 gün önce) kaldı
+        for (int daysAgo = 11; daysAgo >= 1; daysAgo--) {
+            save(payHub, RunKind.SCENARIO, scenario, at(daysAgo, 9), daysAgo % 2 == 0, "{\"steps\": []}");
+        }
+        save(payHub, RunKind.SUITE, suite, at(0, 3), true, "{\"results\": []}");
+
+        MvcTestResult result = mvc.get().uri("/api/dashboard?days=7&tz=Europe/Istanbul").exchange();
+        assertThat(result).hasStatusOk();
+        String body = body(result);
+
+        // Sıra: kalan senaryo, geçen set, hiç çalışmamış senaryo (başka testlerden kalanlar araya girebilir)
+        java.util.List<String> keys = JsonPath.read(body, "$.targets[*].kind");
+        java.util.List<Number> ids = JsonPath.read(body, "$.targets[*].id");
+        java.util.List<String> order = new java.util.ArrayList<>();
+        for (int i = 0; i < keys.size(); i++) {
+            order.add(keys.get(i) + ":" + ids.get(i).longValue());
+        }
+        assertThat(order.indexOf("SCENARIO:" + scenario)).isLessThan(order.indexOf("SUITE:" + suite));
+        assertThat(order.indexOf("SUITE:" + suite)).isLessThan(order.indexOf("SCENARIO:" + idle));
+
+        String s = "$.targets[?(@.kind == 'SCENARIO' && @.id == " + scenario + ")]";
+        assertThat(JsonPath.<java.util.List<Boolean>>read(body, s + ".lastPassed")).containsExactly(false);
+        // Dönem (son 7 gün = 0–6 gün önce): 6 çalıştırma, 2–4–6 gün öncekiler geçti
+        assertThat(JsonPath.<java.util.List<Number>>read(body, s + ".runs").getFirst().intValue()).isEqualTo(6);
+        assertThat(JsonPath.<java.util.List<Number>>read(body, s + ".passedRuns").getFirst().intValue()).isEqualTo(3);
+        // Son 10, eskiden yeniye: 10 gün önce (geçti) ... dün (kaldı); 11 gün önceki dışarıda
+        java.util.List<java.util.List<Boolean>> recent = JsonPath.read(body, s + ".recent");
+        assertThat(recent.getFirst()).hasSize(10).startsWith(true).endsWith(false);
+
+        String i = "$.targets[?(@.kind == 'SCENARIO' && @.id == " + idle + ")]";
+        assertThat(JsonPath.<java.util.List<Object>>read(body, i + ".lastPassed")).containsExactly((Object) null);
+        assertThat(JsonPath.<java.util.List<java.util.List<Boolean>>>read(body, i + ".recent").getFirst()).isEmpty();
     }
 
     @Test
@@ -132,7 +172,6 @@ class DashboardControllerTests {
         assertThat(titanOnly).bodyJson().extractingPath("$.summary.successRate").isNull();
         assertThat(titanOnly).bodyJson().extractingPath("$.tests.total").isEqualTo(1);
         assertThat(titanOnly).bodyJson().extractingPath("$.tests.notRun").isEqualTo(1);
-        assertThat(titanOnly).bodyJson().extractingPath("$.projects.length()").isEqualTo(1);
 
         // 60 gün: 40 gün önceki Titan çalıştırması da dönemde
         MvcTestResult longer = mvc.get().uri("/api/dashboard?projectId={p}&days=60", titan.getId()).exchange();
@@ -156,6 +195,26 @@ class DashboardControllerTests {
     private void save(Project project, RunKind kind, long targetId, Instant startedAt, boolean passed, String result) {
         runRecordRepository.save(new RunRecord(project, kind, targetId, "hedef", null, "DEV", startedAt, 10,
                 passed, passed ? 1 : 0, 1, result));
+    }
+
+    /** Senaryo ya da test seti oluşturur; adı benzersiz olsun diye sonuna sayı eklenir. */
+    private long create(String uri, String name, long... testCaseIds) {
+        String ids = java.util.Arrays.stream(testCaseIds).mapToObj(String::valueOf)
+                .collect(java.util.stream.Collectors.joining(","));
+        MvcTestResult result = mvc.post().uri(uri)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"" + name + " " + System.nanoTime() + "\", \"testCaseIds\": [" + ids + "]}")
+                .exchange();
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        return ((Number) JsonPath.read(body(result), "$.id")).longValue();
+    }
+
+    private static String body(MvcTestResult result) {
+        try {
+            return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private long createTest(Project project, String name) {

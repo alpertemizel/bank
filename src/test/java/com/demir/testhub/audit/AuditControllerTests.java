@@ -110,7 +110,7 @@ class AuditControllerTests {
     @Test
     void credentialSecretNeverReachesTheAuditLog() throws Exception {
         long envId = createEnvironment("DEV", "http://127.0.0.1:1");
-        String secret = "super-secret-token-value-123456";
+        String secret = "super-secret-token-value-qzxw";
         assertThat(mvc.put().uri("/api/projects/{p}/environments/{id}/credential", projectId, envId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"authType\": \"BEARER\", \"secret\": \"" + secret + "\"}"))
@@ -119,11 +119,12 @@ class AuditControllerTests {
         MvcTestResult list = audit();
         assertThat(list).bodyJson().extractingPath("$.items[0].action").isEqualTo("CREDENTIAL_SET");
         assertThat(list).bodyJson().extractingPath("$.items[0].details").isEqualTo("Tür: BEARER; sır değiştirildi");
-        // Ne sırrın kendisi ne de maskeli halinin son 4 karakteri kayıtta var.
+        // Ne sırrın kendisi ne de maskeli halinin son 4 karakteri kayıtta var. Son 4 karakter harf: proje adındaki
+        // nanoTime sayısıyla tesadüfen eşleşmesin.
         assertThat(list.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .doesNotContain(secret).doesNotContain("3456");
+                .doesNotContain(secret).doesNotContain("qzxw");
         assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM audit_event WHERE details LIKE '%3456%' OR target_name LIKE '%3456%'",
+                "SELECT count(*) FROM audit_event WHERE details LIKE '%qzxw%' OR target_name LIKE '%qzxw%'",
                 Integer.class)).isZero();
     }
 

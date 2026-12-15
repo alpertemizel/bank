@@ -3,10 +3,9 @@ package com.demir.testhub.dashboard;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.dashboard.DashboardResponse.DayPoint;
-import com.demir.testhub.dashboard.DashboardResponse.FailingTest;
-import com.demir.testhub.dashboard.DashboardResponse.ProjectHealth;
-import com.demir.testhub.dashboard.DashboardResponse.RecentRun;
+import com.demir.testhub.dashboard.DashboardResponse.Previous;
 import com.demir.testhub.dashboard.DashboardResponse.Summary;
+import com.demir.testhub.dashboard.DashboardResponse.TargetStatus;
 import com.demir.testhub.dashboard.DashboardResponse.TestStatus;
 import com.demir.testhub.history.RunKind;
 import com.demir.testhub.project.ProjectRepository;
@@ -26,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -47,7 +47,7 @@ public class DashboardService {
 
     public static final int DEFAULT_DAYS = 30;
     public static final int MAX_DAYS = 365;
-    private static final int FAILING_LIMIT = 20;
+    /** Senaryo/set satırındaki "son 10" noktası. */
     private static final int RECENT_LIMIT = 10;
 
     // CTE ("WITH ... AS"): sorgunun içinde adı olan geçici bir tablo. Sonraki sorgular bunu kendi tablosu
@@ -56,7 +56,7 @@ public class DashboardService {
     private static final String RUNS = """
             runs AS (
                 SELECT r.* FROM run_record r
-                WHERE r.started_at >= :from
+                WHERE r.started_at >= :from AND r.started_at < :to
                   AND (:projectId IS NULL OR EXISTS (
                         SELECT 1 FROM run_record_project rp WHERE rp.run_id = r.id AND rp.project_id = :projectId))
             )
@@ -120,11 +120,18 @@ public class DashboardService {
         LocalDate today = LocalDate.now(zone);
         LocalDate firstDay = today.minusDays(days - 1L);
         Instant from = firstDay.atStartOfDay(zone).toInstant();
-        Params params = new Params(projectId, OffsetDateTime.ofInstant(from, ZoneOffset.UTC), zone.getId());
+        Instant to = today.plusDays(1).atStartOfDay(zone).toInstant();
+        Params params = new Params(projectId, utc(from), utc(to), zone.getId());
+        // Önceki dönem: aynı uzunlukta, bu dönemin hemen öncesi (son 7 gün → ondan önceki 7 gün).
+        Instant previousFrom = firstDay.minusDays(days).atStartOfDay(zone).toInstant();
+        Params previousParams = new Params(projectId, utc(previousFrom), utc(from), zone.getId());
 
-        TestStatusResult tests = testStatus(params);
-        return new DashboardResponse(projectId, days, from, zone.getId(), summary(params), tests.status(),
-                daily(params, firstDay, today), projects(params), tests.failing(), recentRuns(params));
+        return new DashboardResponse(projectId, days, from, zone.getId(), summary(params), testStatus(params),
+                previous(previousParams), daily(params, firstDay, today), targets(params));
+    }
+
+    private static OffsetDateTime utc(Instant instant) {
+        return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
     private static ZoneId zone(String timeZone) {
@@ -138,13 +145,19 @@ public class DashboardService {
         }
     }
 
-    /** Her sorgu aynı üç parametreyi kullanır. */
-    private record Params(Long projectId, OffsetDateTime from, String zone) {
+    /** Her sorgu aynı parametreleri kullanır. Dönem [from, to): from dahil, to hariç. */
+    private record Params(Long projectId, OffsetDateTime from, OffsetDateTime to, String zone) {
 
         JdbcClient.StatementSpec bind(JdbcClient.StatementSpec spec) {
             // Tür açıkça BIGINT: değer null olunca PostgreSQL "IS NULL" karşılaştırmasında türü bilemezdi.
-            return spec.param("projectId", projectId, Types.BIGINT).param("from", from);
+            return spec.param("projectId", projectId, Types.BIGINT).param("from", from).param("to", to);
         }
+    }
+
+    private Previous previous(Params p) {
+        Summary summary = summary(p);
+        return new Previous(summary.totalRuns(), summary.successRate(), summary.p95ResponseMs(),
+                testStatus(p).failing());
     }
 
     private Summary summary(Params p) {
@@ -213,101 +226,113 @@ public class DashboardService {
      * PostgreSQL'e özgü; her test için sıralamadaki İLK satırı, yani en yeni sonucu bırakır.
      * Silinmiş testler test_case tablosuyla birleştirilince (JOIN) kendiliğinden elenir.
      */
-    private TestStatusResult testStatus(Params p) {
-        record Row(Long testCaseId, String name, Long projectId, String projectName, Long runId,
-                   String environmentName, Instant lastRunAt, Boolean passed) {
-        }
-        List<Row> rows = p.bind(jdbc.sql("WITH " + TEST_RESULTS + """
+    private TestStatus testStatus(Params p) {
+        // passed: testin dönemdeki son sonucu; dönemde hiç çalışmadıysa null.
+        List<Boolean> latest = p.bind(jdbc.sql("WITH " + TEST_RESULTS + """
                         , latest AS (
-                            SELECT DISTINCT ON (test_case_id) test_case_id, run_id, environment_name, started_at, passed
+                            SELECT DISTINCT ON (test_case_id) test_case_id, passed
                             FROM test_results
                             ORDER BY test_case_id, started_at DESC, run_id DESC
                         )
-                        SELECT tc.id, tc.name, tc.project_id, pr.name AS project_name,
-                               l.run_id, l.environment_name, l.started_at, l.passed
+                        SELECT l.passed
                         FROM test_case tc
-                        JOIN project pr ON pr.id = tc.project_id
                         LEFT JOIN latest l ON l.test_case_id = tc.id
                         WHERE (:projectId IS NULL OR tc.project_id = :projectId)
                         """))
-                .query((rs, n) -> new Row(rs.getLong("id"), rs.getString("name"), rs.getLong("project_id"),
-                        rs.getString("project_name"), (Long) rs.getObject("run_id", Long.class),
-                        rs.getString("environment_name"), instant(rs, "started_at"),
-                        (Boolean) rs.getObject("passed", Boolean.class)))
+                .query((rs, n) -> (Boolean) rs.getObject("passed", Boolean.class))
                 .list();
+        int passing = (int) latest.stream().filter(Boolean.TRUE::equals).count();
+        int failing = (int) latest.stream().filter(Boolean.FALSE::equals).count();
+        return new TestStatus(latest.size(), passing, failing, latest.size() - passing - failing);
+    }
 
-        int passing = 0;
-        int notRun = 0;
-        List<FailingTest> failing = new ArrayList<>();
-        for (Row row : rows) {
-            if (row.passed() == null) {
-                notRun++;
-            } else if (row.passed()) {
-                passing++;
-            } else {
-                failing.add(new FailingTest(row.projectId(), row.projectName(), row.testCaseId(), row.name(),
-                        row.environmentName(), row.lastRunAt(), row.runId()));
-            }
+    /**
+     * Her senaryo ve test seti için tek satır: son sonucu, dönemdeki başarı sayısı ve son 10 sonucu.
+     * Hiç çalışmamış olanlar da listelenir (LEFT JOIN), böylece ekran "bunu kimse çalıştırmadı" diyebilir.
+     *
+     * row_number() OVER (PARTITION BY ... ORDER BY ...): "pencere fonksiyonu". Satırları gruplamadan her gruba
+     * (her senaryoya) kendi içinde 1, 2, 3... sıra numarası verir; en yeni çalıştırma 1. Sonra rn <= 10 ile
+     * her senaryonun son 10 çalıştırması alınır.
+     *
+     * API filtresi verilirse yalnızca o API'nin en az bir testini içeren senaryolar/setler listelenir.
+     */
+    private List<TargetStatus> targets(Params p) {
+        record Row(String kind, long id, String name, Long runId, Instant startedAt, Boolean passed,
+                   Integer passedCount, Integer totalCount, boolean scheduled) {
         }
-        TestStatus status = new TestStatus(rows.size(), passing, failing.size(), notRun);
-        // En yeni kalan en üstte; ekranı boğmamak için ilk 20.
-        List<FailingTest> shown = failing.stream()
-                .sorted(Comparator.comparing(FailingTest::lastRunAt).reversed())
-                .limit(FAILING_LIMIT)
-                .toList();
-        return new TestStatusResult(status, shown);
-    }
-
-    record TestStatusResult(TestStatus status, List<FailingTest> failing) {
-    }
-
-    /**
-     * Proje başına dönemdeki çalıştırmalar. Hiç çalıştırması olmayan projeler de 0 ile listelenir (LEFT JOIN).
-     * Çok projeli bir senaryo dokunduğu her projede bir kez sayılır.
-     */
-    private List<ProjectHealth> projects(Params p) {
-        return p.bind(jdbc.sql("WITH " + RUNS + """
-                        SELECT pr.id, pr.name, count(r.id) AS runs,
-                               count(r.id) FILTER (WHERE r.passed) AS passed,
-                               count(r.id) FILTER (WHERE NOT r.passed) AS failed
-                        FROM project pr
-                        LEFT JOIN run_record_project rp ON rp.project_id = pr.id
-                        LEFT JOIN runs r ON r.id = rp.run_id
-                        WHERE (:projectId IS NULL OR pr.id = :projectId)
-                        GROUP BY pr.id, pr.name
-                        ORDER BY pr.name
-                        """))
-                .query((rs, n) -> new ProjectHealth(rs.getLong("id"), rs.getString("name"), rs.getLong("runs"),
-                        rs.getLong("passed"), rs.getLong("failed")))
+        List<Row> rows = jdbc.sql("""
+                        WITH targets AS (
+                            SELECT 'SCENARIO' AS kind, s.id, s.name FROM scenario s
+                            WHERE :projectId IS NULL OR EXISTS (
+                                SELECT 1 FROM scenario_step st JOIN test_case tc ON tc.id = st.test_case_id
+                                WHERE st.scenario_id = s.id AND tc.project_id = :projectId)
+                            UNION ALL
+                            SELECT 'SUITE', t.id, t.name FROM test_suite t
+                            WHERE :projectId IS NULL OR EXISTS (
+                                SELECT 1 FROM test_suite_item i JOIN test_case tc ON tc.id = i.test_case_id
+                                WHERE i.suite_id = t.id AND tc.project_id = :projectId)
+                        ), recent AS (
+                            SELECT r.kind, r.target_id, r.id, r.started_at, r.passed, r.passed_count, r.total_count,
+                                   r.triggered_by,
+                                   row_number() OVER (PARTITION BY r.kind, r.target_id
+                                                      ORDER BY r.started_at DESC, r.id DESC) AS rn
+                            FROM run_record r WHERE r.kind IN ('SCENARIO', 'SUITE')
+                        )
+                        SELECT t.kind, t.id, t.name, r.id AS run_id, r.started_at, r.passed,
+                               r.passed_count, r.total_count, r.triggered_by
+                        FROM targets t
+                        LEFT JOIN recent r ON r.kind = t.kind AND r.target_id = t.id AND r.rn <= :recentLimit
+                        ORDER BY t.kind, t.id, r.rn
+                        """)
+                .param("projectId", p.projectId(), Types.BIGINT)
+                .param("recentLimit", RECENT_LIMIT)
+                .query((rs, n) -> new Row(rs.getString("kind"), rs.getLong("id"), rs.getString("name"),
+                        (Long) rs.getObject("run_id", Long.class), instant(rs, "started_at"),
+                        (Boolean) rs.getObject("passed", Boolean.class),
+                        (Integer) rs.getObject("passed_count", Integer.class),
+                        (Integer) rs.getObject("total_count", Integer.class),
+                        "SCHEDULE".equals(rs.getString("triggered_by"))))
                 .list();
+
+        // Dönemdeki çalıştırma sayıları; anahtar "SCENARIO:12".
+        Map<String, long[]> period = new HashMap<>();
+        p.bind(jdbc.sql("WITH " + RUNS + """
+                        SELECT kind, target_id, count(*) AS runs, count(*) FILTER (WHERE passed) AS passed
+                        FROM runs WHERE kind IN ('SCENARIO', 'SUITE')
+                        GROUP BY kind, target_id
+                        """))
+                .query(rs -> {
+                    period.put(rs.getString("kind") + ":" + rs.getLong("target_id"),
+                            new long[]{rs.getLong("runs"), rs.getLong("passed")});
+                });
+
+        // Satırlar senaryo senaryo, her birinde en yeni çalıştırma önce geliyor; LinkedHashMap sırayı korur.
+        Map<String, List<Row>> byTarget = new LinkedHashMap<>();
+        for (Row row : rows) {
+            byTarget.computeIfAbsent(row.kind() + ":" + row.id(), k -> new ArrayList<>()).add(row);
+        }
+        List<TargetStatus> targets = new ArrayList<>();
+        byTarget.forEach((key, group) -> {
+            Row last = group.getFirst();
+            long[] counts = period.getOrDefault(key, new long[]{0, 0});
+            // Ekranda soldan sağa eskiden yeniye okunsun diye ters çevrilir.
+            List<Boolean> recent = group.stream().filter(r -> r.runId() != null).map(Row::passed).toList().reversed();
+            targets.add(new TargetStatus(RunKind.valueOf(last.kind()), last.id(), last.name(), last.runId(),
+                    last.startedAt(), last.passed(), last.passedCount(), last.totalCount(), last.scheduled(),
+                    counts[0], counts[1], recent));
+        });
+        // Önce kalanlar, sonra geçenler, en sonda hiç çalışmamışlar; her grupta en yeni üstte.
+        targets.sort(Comparator.comparingInt(DashboardService::rank)
+                .thenComparing(TargetStatus::lastRunAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(TargetStatus::name, String.CASE_INSENSITIVE_ORDER));
+        return targets;
     }
 
-    /**
-     * Son çalıştırmalar. projectId yalnızca tek projeli çalıştırmada dolu (ekran o projeye bağlantı verir);
-     * projectName dokunulan projelerin adları, virgülle: "Auth, PayHub". string_agg: satırları tek metinde birleştirir.
-     */
-    private List<RecentRun> recentRuns(Params p) {
-        return p.bind(jdbc.sql("WITH " + RUNS + """
-                        SELECT r.id,
-                               CASE WHEN count(pr.id) = 1 THEN min(pr.id) END AS project_id,
-                               string_agg(pr.name, ', ' ORDER BY pr.name) AS project_name,
-                               r.kind, r.target_name, r.environment_name,
-                               r.started_at, r.duration_ms, r.passed, r.passed_count, r.total_count
-                        FROM runs r
-                        LEFT JOIN run_record_project rp ON rp.run_id = r.id
-                        LEFT JOIN project pr ON pr.id = rp.project_id
-                        GROUP BY r.id, r.kind, r.target_name, r.environment_name, r.started_at, r.duration_ms,
-                                 r.passed, r.passed_count, r.total_count
-                        ORDER BY r.started_at DESC, r.id DESC
-                        LIMIT :limit
-                        """))
-                .param("limit", RECENT_LIMIT)
-                .query((rs, n) -> new RecentRun(rs.getLong("id"), (Long) rs.getObject("project_id", Long.class),
-                        rs.getString("project_name"), RunKind.valueOf(rs.getString("kind")),
-                        rs.getString("target_name"), rs.getString("environment_name"), instant(rs, "started_at"),
-                        rs.getLong("duration_ms"), rs.getBoolean("passed"), rs.getInt("passed_count"),
-                        rs.getInt("total_count")))
-                .list();
+    private static int rank(TargetStatus target) {
+        if (target.lastPassed() == null) {
+            return 2;
+        }
+        return target.lastPassed() ? 1 : 0;
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

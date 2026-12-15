@@ -27,37 +27,31 @@ export type DayPoint = {
   p95ResponseMs: number | null
 }
 
-export type ProjectHealth = {
-  projectId: number
-  name: string
-  runs: number
-  passed: number
-  failed: number
+// Bir önceki, aynı uzunluktaki dönem: kutucuklardaki "▲3" gibi değişimi hesaplamak için.
+export type Previous = {
+  totalRuns: number
+  successRate: number | null
+  p95ResponseMs: number | null
+  failingTests: number
 }
 
-export type FailingTest = {
-  projectId: number
-  projectName: string
-  testCaseId: number
-  name: string
-  environmentName: string
-  lastRunAt: string
-  runId: number
-}
-
-export type RecentRun = {
+// Dashboard tablosunun bir satırı: bir senaryo ya da test seti.
+export type TargetStatus = {
+  kind: Extract<RunKind, 'SCENARIO' | 'SUITE'>
   id: number
-  // Yalnızca tek projeli çalıştırmada dolu. Çok projeli senaryo/takımda null; projectName "Auth, PayHub" gibi.
-  projectId: number | null
-  projectName: string | null
-  kind: RunKind
-  targetName: string
-  environmentName: string
-  startedAt: string
-  durationMs: number
-  passed: boolean
-  passedCount: number
-  totalCount: number
+  name: string
+  // last* alanları: son çalıştırma. Hiç çalışmadıysa hepsi null.
+  lastRunId: number | null
+  lastRunAt: string | null
+  lastPassed: boolean | null
+  lastPassedCount: number | null
+  lastTotalCount: number | null
+  lastScheduled: boolean
+  // Seçili dönemdeki çalıştırma sayısı ve bunların kaçının geçtiği.
+  runs: number
+  passedRuns: number
+  // Son 10 çalıştırmanın sonucu, eskiden yeniye (dönemden bağımsız).
+  recent: boolean[]
 }
 
 export type Dashboard = {
@@ -67,10 +61,10 @@ export type Dashboard = {
   timeZone: string
   summary: DashboardSummary
   tests: TestStatus
+  previous: Previous
   daily: DayPoint[]
-  projects: ProjectHealth[]
-  failingTests: FailingTest[]
-  recentRuns: RecentRun[]
+  // Önce kalanlar, sonra geçenler, en sonda hiç çalışmamışlar.
+  targets: TargetStatus[]
 }
 
 export function getDashboard(projectId: number | null, days: number): Promise<Dashboard> {
