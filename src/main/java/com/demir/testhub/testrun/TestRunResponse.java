@@ -11,6 +11,8 @@ import java.util.List;
  *
  * Testin başarısız olması bir HTTP hatası değildir: uç nokta 200 döner, sonuç "passed" alanındadır.
  *
+ * @param projectId testin projesi. Çok projeli senaryo/takım sonuçlarında her testin hangi servise ait olduğunu
+ *                  gösterir; dashboard proje filtresi de bunu kullanır.
  * @param passed   istek gönderildi, tüm doğrulamalar geçti, tüm değişkenler çekilebildi ve (kontrol açıksa)
  *                 referans yanıttan kırıcı fark yok
  * @param error    istek hiç gönderilemediyse nedeni (tanımsız değişken, izinsiz adres, bağlantı hatası...);
@@ -19,6 +21,7 @@ import java.util.List;
  */
 public record TestRunResponse(
         Long testCaseId,
+        Long projectId,
         String testCaseName,
         Long environmentId,
         String environmentName,
@@ -36,7 +39,7 @@ public record TestRunResponse(
 ) {
 
     TestRunResponse withRunId(Long id) {
-        return new TestRunResponse(testCaseId, testCaseName, environmentId, environmentName, startedAt, passed, error,
+        return new TestRunResponse(testCaseId, projectId, testCaseName, environmentId, environmentName, startedAt, passed, error,
                 exchange, assertions, extractions, regression, id);
     }
 }

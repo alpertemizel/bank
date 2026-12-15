@@ -1,4 +1,5 @@
-// Backend'deki /api/projects/{projectId}/runs (çalıştırma geçmişi) uç noktalarıyla konuşan fonksiyonlar.
+// Backend'deki /api/runs (çalıştırma geçmişi) uç noktalarıyla konuşan fonksiyonlar.
+// Geçmiş tüm projeler için tek liste; projectId verilirse o projeye dokunan çalıştırmalar gelir.
 import { request } from './client'
 import type { ScenarioRunResponse } from './scenarios'
 import type { TestRunResponse } from './testCases'
@@ -9,9 +10,12 @@ export type RunKind = 'TEST' | 'SCENARIO' | 'SUITE'
 // Çalıştırmayı kim başlattı: kullanıcı (MANUAL) ya da zamanlayıcı (SCHEDULE).
 export type RunTrigger = 'MANUAL' | 'SCHEDULE'
 
-// Listedeki bir satır. environmentId, ortam sonradan silindiyse null olur; adı yine environmentName'de.
+// Listedeki bir satır. environmentId, ortam sonradan silindiyse ya da çalıştırma birden çok projeye
+// dokunduysa null olur; ortam(lar)ın adı yine environmentName'de ("Auth: DEV, PayHub: TEST").
 export type RunSummary = {
   id: number
+  // Çalıştırmanın dokunduğu projeler.
+  projectIds: number[]
   kind: RunKind
   targetId: number
   targetName: string
@@ -43,15 +47,16 @@ export type RunDetail = { summary: RunSummary } & (
   | { kind: 'SUITE'; result: SuiteRunResponse }
 )
 
-export function listRuns(projectId: number, page: number, kind: RunKind | null): Promise<RunPage> {
+export function listRuns(projectId: number | null, page: number, kind: RunKind | null): Promise<RunPage> {
   // URLSearchParams: ?page=0&kind=SUITE gibi sorgu metnini doğru kodlayarak (ör. boşluk → %20) üretir.
   const params = new URLSearchParams({ page: String(page) })
+  if (projectId !== null) params.set('projectId', String(projectId))
   if (kind !== null) params.set('kind', kind)
-  return request<RunPage>(`/api/projects/${projectId}/runs?${params}`)
+  return request<RunPage>(`/api/runs?${params}`)
 }
 
-export async function getRun(projectId: number, id: number): Promise<RunDetail> {
-  const raw = await request<{ summary: RunSummary; result: unknown }>(`/api/projects/${projectId}/runs/${id}`)
+export async function getRun(id: number): Promise<RunDetail> {
+  const raw = await request<{ summary: RunSummary; result: unknown }>(`/api/runs/${id}`)
   // "as RunDetail": result'ın kind'a uyduğunu derleyici bilemez; backend bunu garanti ediyor.
   return { kind: raw.summary.kind, summary: raw.summary, result: raw.result } as RunDetail
 }

@@ -51,34 +51,47 @@ public class DashboardService {
     private static final int RECENT_LIMIT = 10;
 
     // CTE ("WITH ... AS"): sorgunun içinde adı olan geçici bir tablo. Sonraki sorgular bunu kendi tablosu
-    // gibi kullanır. :projectId null ise filtre yok (tüm projeler).
+    // gibi kullanır. :projectId null ise filtre yok (tüm projeler). Proje filtresi run_record_project'e bakar:
+    // çok projeli bir senaryo (V14) dokunduğu her projenin dashboard'unda sayılır.
     private static final String RUNS = """
             runs AS (
                 SELECT r.* FROM run_record r
-                WHERE r.started_at >= :from AND (:projectId IS NULL OR r.project_id = :projectId)
+                WHERE r.started_at >= :from
+                  AND (:projectId IS NULL OR EXISTS (
+                        SELECT 1 FROM run_record_project rp WHERE rp.run_id = r.id AND rp.project_id = :projectId))
             )
             """;
 
     // jsonb_array_elements: JSON dizisinin her elemanını ayrı bir satır yapar. "->" JSON alanı (JSON olarak),
     // "->>" alanın metin hali. Senaryoda atlanan adımın result'ı JSON null'dır; jsonb_typeof ile eleniyor.
+    //
+    // Her test sonucunun projesi ve ortamı sonucun kendisinden okunur (V14: senaryo adımları farklı projelerde,
+    // farklı ortamlarda çalışır). Eski kayıtlarda bu alanlar yok; COALESCE ile kaydın kendi değerine düşülür.
+    // En sonda proje filtresi TEST SONUCUNA uygulanır: PayHub'ın dashboard'unda çok projeli senaryonun yalnızca
+    // PayHub adımları sayılır.
     private static final String TEST_RESULTS = RUNS + """
-            , test_results AS (
+            , all_test_results AS (
                 SELECT r.id AS run_id, r.project_id, r.target_id AS test_case_id, r.environment_name,
                        r.started_at, r.passed,
                        (r.result -> 'exchange' ->> 'durationMs')::bigint AS response_ms
                 FROM runs r WHERE r.kind = 'TEST'
                 UNION ALL
-                SELECT r.id, r.project_id, (t ->> 'testCaseId')::bigint, r.environment_name,
+                SELECT r.id, COALESCE((t ->> 'projectId')::bigint, r.project_id), (t ->> 'testCaseId')::bigint,
+                       COALESCE(t ->> 'environmentName', r.environment_name),
                        r.started_at, (t ->> 'passed')::boolean,
                        (t -> 'exchange' ->> 'durationMs')::bigint
                 FROM runs r CROSS JOIN LATERAL jsonb_array_elements(r.result -> 'results') t
                 WHERE r.kind = 'SUITE'
                 UNION ALL
-                SELECT r.id, r.project_id, (s ->> 'testCaseId')::bigint, r.environment_name,
+                SELECT r.id, COALESCE((s -> 'result' ->> 'projectId')::bigint, r.project_id),
+                       (s ->> 'testCaseId')::bigint,
+                       COALESCE(s -> 'result' ->> 'environmentName', r.environment_name),
                        r.started_at, (s -> 'result' ->> 'passed')::boolean,
                        (s -> 'result' -> 'exchange' ->> 'durationMs')::bigint
                 FROM runs r CROSS JOIN LATERAL jsonb_array_elements(r.result -> 'steps') s
                 WHERE r.kind = 'SCENARIO' AND jsonb_typeof(s -> 'result') = 'object'
+            ), test_results AS (
+                SELECT * FROM all_test_results WHERE :projectId IS NULL OR project_id = :projectId
             )
             """;
 
@@ -101,7 +114,7 @@ public class DashboardService {
         }
         ZoneId zone = zone(timeZone);
         if (projectId != null && !projectRepository.existsById(projectId)) {
-            throw new NotFoundException("Proje bulunamadı: " + projectId);
+            throw new NotFoundException("API bulunamadı: " + projectId);
         }
         // Dönem, bugün dahil son "days" gün: 7 gün = bugün ve önceki 6 gün, gece yarısından başlayarak.
         LocalDate today = LocalDate.now(zone);
@@ -248,14 +261,18 @@ public class DashboardService {
     record TestStatusResult(TestStatus status, List<FailingTest> failing) {
     }
 
-    /** Proje başına dönemdeki çalıştırmalar. Hiç çalıştırması olmayan projeler de 0 ile listelenir (LEFT JOIN). */
+    /**
+     * Proje başına dönemdeki çalıştırmalar. Hiç çalıştırması olmayan projeler de 0 ile listelenir (LEFT JOIN).
+     * Çok projeli bir senaryo dokunduğu her projede bir kez sayılır.
+     */
     private List<ProjectHealth> projects(Params p) {
         return p.bind(jdbc.sql("WITH " + RUNS + """
                         SELECT pr.id, pr.name, count(r.id) AS runs,
                                count(r.id) FILTER (WHERE r.passed) AS passed,
                                count(r.id) FILTER (WHERE NOT r.passed) AS failed
                         FROM project pr
-                        LEFT JOIN runs r ON r.project_id = pr.id
+                        LEFT JOIN run_record_project rp ON rp.project_id = pr.id
+                        LEFT JOIN runs r ON r.id = rp.run_id
                         WHERE (:projectId IS NULL OR pr.id = :projectId)
                         GROUP BY pr.id, pr.name
                         ORDER BY pr.name
@@ -265,16 +282,27 @@ public class DashboardService {
                 .list();
     }
 
+    /**
+     * Son çalıştırmalar. projectId yalnızca tek projeli çalıştırmada dolu (ekran o projeye bağlantı verir);
+     * projectName dokunulan projelerin adları, virgülle: "Auth, PayHub". string_agg: satırları tek metinde birleştirir.
+     */
     private List<RecentRun> recentRuns(Params p) {
         return p.bind(jdbc.sql("WITH " + RUNS + """
-                        SELECT r.id, r.project_id, pr.name AS project_name, r.kind, r.target_name, r.environment_name,
+                        SELECT r.id,
+                               CASE WHEN count(pr.id) = 1 THEN min(pr.id) END AS project_id,
+                               string_agg(pr.name, ', ' ORDER BY pr.name) AS project_name,
+                               r.kind, r.target_name, r.environment_name,
                                r.started_at, r.duration_ms, r.passed, r.passed_count, r.total_count
-                        FROM runs r JOIN project pr ON pr.id = r.project_id
+                        FROM runs r
+                        LEFT JOIN run_record_project rp ON rp.run_id = r.id
+                        LEFT JOIN project pr ON pr.id = rp.project_id
+                        GROUP BY r.id, r.kind, r.target_name, r.environment_name, r.started_at, r.duration_ms,
+                                 r.passed, r.passed_count, r.total_count
                         ORDER BY r.started_at DESC, r.id DESC
                         LIMIT :limit
                         """))
                 .param("limit", RECENT_LIMIT)
-                .query((rs, n) -> new RecentRun(rs.getLong("id"), rs.getLong("project_id"),
+                .query((rs, n) -> new RecentRun(rs.getLong("id"), (Long) rs.getObject("project_id", Long.class),
                         rs.getString("project_name"), RunKind.valueOf(rs.getString("kind")),
                         rs.getString("target_name"), rs.getString("environment_name"), instant(rs, "started_at"),
                         rs.getLong("duration_ms"), rs.getBoolean("passed"), rs.getInt("passed_count"),

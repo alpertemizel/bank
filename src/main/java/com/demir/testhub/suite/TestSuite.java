@@ -1,28 +1,30 @@
 package com.demir.testhub.suite;
 
-import com.demir.testhub.project.Project;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
-import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Test takımı: birbirinden bağımsız testlerin listesi. V7__test_suite.sql içindeki "test_suite" tablosu.
  * Yapı olarak Scenario ile aynı (@ElementCollection + @OrderColumn); fark çalıştırma kuralında (SuiteRunService).
+ * Senaryo gibi bir projeye ait değil (V14): farklı projelerin testlerini içerebilir.
  */
 @Entity
 @Table(name = "test_suite")
@@ -31,10 +33,6 @@ public class TestSuite {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "project_id", nullable = false, updatable = false)
-    private Project project;
 
     @Column(nullable = false, length = 200)
     private String name;
@@ -49,6 +47,11 @@ public class TestSuite {
     @Column(name = "test_case_id", nullable = false)
     private List<Long> testCaseIds = new ArrayList<>();
 
+    // Varsayılan başlangıç değişkenleri (V16); JSONB sütunu (bkz. Scenario.defaultVariables). Sır içermez.
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false)
+    private Map<String, String> defaultVariables = new LinkedHashMap<>();
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -57,19 +60,11 @@ public class TestSuite {
     @Column(nullable = false)
     private Instant updatedAt;
 
-    protected TestSuite() {
-    }
-
-    public TestSuite(Project project) {
-        this.project = project;
+    public TestSuite() {
     }
 
     public Long getId() {
         return id;
-    }
-
-    public Project getProject() {
-        return project;
     }
 
     public String getName() {
@@ -96,6 +91,15 @@ public class TestSuite {
     public void setTestCaseIds(List<Long> testCaseIds) {
         this.testCaseIds.clear();
         this.testCaseIds.addAll(testCaseIds);
+    }
+
+    public Map<String, String> getDefaultVariables() {
+        return defaultVariables;
+    }
+
+    public void setDefaultVariables(Map<String, String> defaultVariables) {
+        // Kopyası: dışarıdan gelen (belki değiştirilemez) Map nesnesi entity'nin içine konmasın.
+        this.defaultVariables = new LinkedHashMap<>(defaultVariables);
     }
 
     public Instant getCreatedAt() {

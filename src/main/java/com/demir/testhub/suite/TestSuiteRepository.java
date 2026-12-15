@@ -5,18 +5,15 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
-import java.util.Optional;
 
-/** test_suite tablosuna erişim. Metot adları ScenarioRepository'dekilerle aynı mantıkta. */
+/** test_suite tablosuna erişim. Takımlar projeye ait olmadığı için (V14) adlar tüm sistemde tekil. */
 public interface TestSuiteRepository extends JpaRepository<TestSuite, Long> {
 
-    List<TestSuite> findAllByProjectIdOrderByName(Long projectId);
+    List<TestSuite> findAllByOrderByName();
 
-    Optional<TestSuite> findByIdAndProjectId(Long id, Long projectId);
+    boolean existsByName(String name);
 
-    boolean existsByProjectIdAndName(Long projectId, String name);
-
-    boolean existsByProjectIdAndNameAndIdNot(Long projectId, String name, Long id);
+    boolean existsByNameAndIdNot(String name, Long id);
 
     // run_schedule başka bir paketin (schedule) tablosu. suite paketi schedule paketini tanımasın diye
     // (schedule zaten suite'i kullanıyor; iki yönlü bağımlılık istemiyoruz) düz SQL ile soruyoruz.

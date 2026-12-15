@@ -9,20 +9,17 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
-/** run_schedule tablosuna erişim. */
+/** run_schedule tablosuna erişim. Zamanlamalar projeye ait olmadığı için (V14) adlar tüm sistemde tekil. */
 public interface RunScheduleRepository extends JpaRepository<RunSchedule, Long> {
 
-    // @EntityGraph: listede her zamanlamanın takım ve ortam adını göstereceğiz. Bu olmasaydı Hibernate
-    // her satır için ayrıca bir takım ve bir ortam SELECT'i atardı ("N+1" sorunu). attributePaths'teki
-    // ilişkileri aynı sorguda JOIN ile getirir.
-    @EntityGraph(attributePaths = {"suite", "environment"})
-    List<RunSchedule> findAllByProjectIdOrderByName(Long projectId);
+    // @EntityGraph: listede her zamanlamanın takım/senaryo adını ve ortamlarını göstereceğiz. Bu olmasaydı Hibernate
+    // her satır için ayrıca SELECT atardı ("N+1" sorunu). attributePaths'teki ilişkileri aynı sorguda JOIN ile getirir.
+    @EntityGraph(attributePaths = {"suite", "scenario", "environments"})
+    List<RunSchedule> findAllByOrderByName();
 
-    Optional<RunSchedule> findByIdAndProjectId(Long id, Long projectId);
+    boolean existsByName(String name);
 
-    boolean existsByProjectIdAndName(Long projectId, String name);
-
-    boolean existsByProjectIdAndNameAndIdNot(Long projectId, String name, Long id);
+    boolean existsByNameAndIdNot(String name, Long id);
 
     /**
      * Zamanı gelmiş ilk zamanlamayı KİLİTLEYEREK alır (transaction bitene kadar).

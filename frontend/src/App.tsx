@@ -4,9 +4,14 @@ import AuditPage from './pages/AuditPage'
 import DashboardPage from './pages/DashboardPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
 import ProjectsPage from './pages/ProjectsPage'
+import RunHistoryPage from './pages/RunHistoryPage'
+import ScenariosPage from './pages/ScenariosPage'
+import SchedulesPage from './pages/SchedulesPage'
+import TestSuitesPage from './pages/TestSuitesPage'
 
 // <Routes> içindeki <Route>'lar "hangi adreste hangi sayfa?" tablosudur.
 // Backend'deki @GetMapping("/{id}") ile aynı fikir: ":projectId" adresteki değişken parçadır.
+// ":tab?" sondaki "?" yüzünden isteğe bağlı: /projects/3 ve /projects/3/explorer aynı sayfayı açar.
 //
 // İç içe route (nested route): dıştaki <Route element={<Layout />}> her sayfayı menü + üst çubukla sarar.
 // İçteki sayfalar Layout'taki <Outlet /> yerine çizilir.
@@ -15,7 +20,12 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<ProjectsPage />} />
-        <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+        <Route path="/projects/:projectId/:tab?" element={<ProjectDetailPage />} />
+        {/* Test senaryoları menüsü: projeden bağımsız, birden çok projeyi birleştiren ekranlar. */}
+        <Route path="/scenarios" element={<ScenariosPage />} />
+        <Route path="/test-suites" element={<TestSuitesPage />} />
+        <Route path="/schedules" element={<SchedulesPage />} />
+        <Route path="/runs" element={<RunHistoryPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         {/* "*": yukarıdakilerin hiçbirine uymayan her adres. */}
@@ -23,7 +33,7 @@ export default function App() {
           path="*"
           element={
             <p>
-              Sayfa bulunamadı. <Link to="/" className="link link-primary">Projelere dön</Link>
+              Sayfa bulunamadı. <Link to="/" className="link link-primary">API'lere dön</Link>
             </p>
           }
         />

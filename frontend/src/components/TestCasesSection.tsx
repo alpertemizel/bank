@@ -5,6 +5,7 @@ import type { Environment } from '../api/environments'
 import type { NameValue } from '../api/explorer'
 import { deleteTestCase, runTestCase, type TestCase, type TestRunResponse } from '../api/testCases'
 import KeyValueEditor from './KeyValueEditor'
+import { testInputs, toRecord } from './runVariables'
 import TestRunResult from './TestRunResult'
 import { methodBadgeClass } from './methodBadge'
 
@@ -15,14 +16,12 @@ type Props = {
   testCases: TestCase[]
   onOpen: (testCase: TestCase) => void
   onChanged: () => Promise<void>
-  // Bir çalıştırma bitince (geçmiş listesi yenilensin diye).
-  onRan: () => void
 }
 
 // Projenin kayıtlı testleri. Yeni test API Explorer'daki "Test olarak kaydet" ile eklenir;
 // "Aç" testi Explorer'a yükler (istek, doğrulamalar ve değişkenler orada düzenlenir),
 // "Çalıştır" testi seçili ortamda çalıştırıp doğrulama sonuçlarını gösterir.
-export default function TestCasesSection({ projectId, environments, testCases, onOpen, onChanged, onRan }: Props) {
+export default function TestCasesSection({ projectId, environments, testCases, onOpen, onChanged }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [environmentId, setEnvironmentId] = useState<number | null>(null)
   // Testlerdeki {{değişken}} yerlerine konacak değerler. Ör. customerId = CUST-001 (sentetik veri).
@@ -35,19 +34,36 @@ export default function TestCasesSection({ projectId, environments, testCases, o
   const environment = environments.find((env) => env.id === environmentId) ?? environments[0] ?? null
   const shownResult = shownResultId === null ? null : lastResults[shownResultId] ?? null
 
+  // Bu test için istenip Değişkenler alanında değeri girilmemiş olanlar.
+  function missingFor(testCase: TestCase): string[] {
+    const given = toRecord(variables)
+    return testInputs(testCase).filter((name) => given[name] === undefined)
+  }
+
   async function handleRun(testCase: TestCase) {
     if (environment === null) return
+    // Eksik değişkenle istek göndermek anlamsız: {{petId}} boş kalır ve test sebebi belirsiz biçimde kalır.
+    // Göndermek yerine nedenini söylüyor ve eksik adlar için Değişkenler alanına boş satır açıyoruz.
+    const missing = missingFor(testCase)
+    if (missing.length > 0) {
+      setError(
+        `"${testCase.name}" testi şu değişkenleri bekliyor: ${missing.join(', ')}. Bu değerler başka bir testin ` +
+          `yanıtından geliyorsa testi bir senaryo içinde çalıştırın; tek başına denemek için Değişkenler alanına değer girin.`,
+      )
+      // Satırı zaten olan (değeri boş) adlar için yeni satır açma; yalnızca hiç olmayanları ekle.
+      const existing = new Set(variables.map((v) => v.name.trim()))
+      const added = missing.filter((name) => !existing.has(name)).map((name) => ({ name, value: '' }))
+      setVariables([...variables, ...added])
+      return
+    }
     setRunningId(testCase.id)
     setError(null)
     try {
-      const values = Object.fromEntries(
-        variables.filter((v) => v.name.trim() !== '').map((v) => [v.name.trim(), v.value]),
-      )
+      const values = toRecord(variables)
       const result = await runTestCase(projectId, testCase.id, environment.id, values)
       // Fonksiyon biçimli güncelleme (prev => ...): en güncel state'in üzerine ekler.
       setLastResults((prev) => ({ ...prev, [testCase.id]: result }))
       setShownResultId(testCase.id)
-      onRan()
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -120,12 +136,21 @@ export default function TestCasesSection({ projectId, environments, testCases, o
                 <tbody>
                   {testCases.map((testCase) => {
                     const last = lastResults[testCase.id]
+                    const needed = testInputs(testCase)
                     return (
                       <tr key={testCase.id} className={testCase.id === shownResultId ? 'table-active' : undefined}>
                         <td className="ps-0 font-semibold">
                           {testCase.name}
                           {testCase.regressionEnabled && (
                             <span className="badge badge-subtle-info ms-2 font-normal" title="Yanıt referansla karşılaştırılıyor">regresyon</span>
+                          )}
+                          {needed.length > 0 && (
+                            <span
+                              className="badge badge-subtle-warning ms-2 font-normal"
+                              title="Başka bir testin ürettiği değeri kullanıyor: senaryoda çalıştırın ya da Değişkenler'e girin"
+                            >
+                              {needed.join(', ')} gerekli
+                            </span>
                           )}
                         </td>
                         <td>

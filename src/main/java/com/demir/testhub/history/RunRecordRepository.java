@@ -8,7 +8,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
-import java.util.Optional;
 
 /**
  * run_record tablosuna erişim.
@@ -19,14 +18,19 @@ import java.util.Optional;
  */
 public interface RunRecordRepository extends JpaRepository<RunRecord, Long> {
 
-    Page<RunRecord> findAllByProjectId(Long projectId, Pageable pageable);
-
-    Page<RunRecord> findAllByProjectIdAndKind(Long projectId, RunKind kind, Pageable pageable);
-
-    Page<RunRecord> findAllByProjectIdAndKindAndTargetId(Long projectId, RunKind kind, Long targetId,
-                                                         Pageable pageable);
-
-    Optional<RunRecord> findByIdAndProjectId(Long id, Long projectId);
+    /**
+     * Filtrelerin hepsi isteğe bağlı: null verilen filtre uygulanmaz.
+     * ":projectId member of r.projectIds": çalıştırmanın dokunduğu projeler arasında bu proje var mı
+     * (run_record_project tablosuna bakan bir alt sorguya çevrilir).
+     */
+    @Query("""
+            select r from RunRecord r
+            where (:projectId is null or :projectId member of r.projectIds)
+              and (:kind is null or r.kind = :kind)
+              and (:targetId is null or r.targetId = :targetId)
+            """)
+    Page<RunRecord> search(@Param("projectId") Long projectId, @Param("kind") RunKind kind,
+                           @Param("targetId") Long targetId, Pageable pageable);
 
     /**
      * Toplu silme: tek bir "DELETE ... WHERE started_at < ?" sorgusu. Spring Data'nın deleteAll... metotları

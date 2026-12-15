@@ -1,12 +1,18 @@
 import { CheckCircle2, ChevronDown, ChevronRight, XCircle } from 'lucide-react'
 import { useState } from 'react'
+import { environmentsLabel } from '../api/environments'
 import type { SuiteRunResponse } from '../api/testSuites'
 import TestRunResult from './TestRunResult'
 
 // Takım sonucu: özet ("8/10 test başarılı") ve test listesi. Bir teste tıklanınca ayrıntılı sonucu
 // (doğrulamalar, istek/yanıt) altında açılır. Görünüm ScenarioRunResult ile aynı düzende.
-// projectId: verilirse adımların regresyon bölümünde "referansı sıfırla" düğmesi çıkar.
-export default function SuiteRunResult({ result, projectId }: { result: SuiteRunResponse; projectId?: number }) {
+// Her testin "referansı sıfırla" düğmesi testin kendi projesiyle çalışır; fallbackProjectId eski kayıtlar için.
+// Takım birden çok projeyi kapsıyorsa her satırda testin projesi ve çalıştığı ortam görünür.
+type Props = { result: SuiteRunResponse; fallbackProjectId?: number }
+
+export default function SuiteRunResult({ result, fallbackProjectId }: Props) {
+  const projectNames = new Map((result.environments ?? []).map((e) => [e.projectId, e.projectName]))
+  const multiProject = projectNames.size > 1
   // Başta ilk kalan test açık gelsin.
   const firstFailed = result.results.findIndex((r) => !r.passed)
   const [openIndex, setOpenIndex] = useState<number | null>(firstFailed === -1 ? null : firstFailed)
@@ -19,7 +25,7 @@ export default function SuiteRunResult({ result, projectId }: { result: SuiteRun
         </span>
         <span className="font-semibold">{result.suiteName}</span>
         <span className="text-sm text-muted">
-          {result.environmentName} · {new Date(result.startedAt).toLocaleTimeString('tr-TR')} · {result.durationMs} ms
+          {environmentsLabel(result.environments, result.environmentName)} · {new Date(result.startedAt).toLocaleTimeString('tr-TR')} · {result.durationMs} ms
         </span>
         <span className="text-sm text-muted">
           {result.passedTests}/{result.totalTests} test başarılı
@@ -50,6 +56,11 @@ export default function SuiteRunResult({ result, projectId }: { result: SuiteRun
                   <XCircle size={18} className="text-danger" aria-hidden />
                 )}
                 <span className="w-6 text-sm text-muted">{index + 1}.</span>
+                {multiProject && (
+                  <span className="badge badge-subtle-neutral whitespace-nowrap">
+                    {projectNames.get(test.projectId ?? -1)} · {test.environmentName}
+                  </span>
+                )}
                 <span className="font-semibold">{test.testCaseName}</span>
                 <span className="text-sm text-muted">{test.passed ? 'Geçti' : 'Kaldı'}</span>
                 {test.exchange ? (
@@ -64,7 +75,7 @@ export default function SuiteRunResult({ result, projectId }: { result: SuiteRun
               </button>
               {open && (
                 <div className="px-3 pb-3">
-                  <TestRunResult result={test} projectId={projectId} />
+                  <TestRunResult result={test} projectId={test.projectId ?? fallbackProjectId} />
                 </div>
               )}
             </li>

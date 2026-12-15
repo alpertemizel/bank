@@ -147,7 +147,7 @@ class LimitsControllerTests {
                     .exchange();
             assertThat(rejected).hasStatus(HttpStatus.TOO_MANY_REQUESTS);
             assertThat(rejected).bodyJson().extractingPath("$.detail").asString()
-                    .contains("Bu projede aynı anda en fazla 1");
+                    .contains("Bu API'de aynı anda en fazla 1");
 
             // Başka bir projenin hakkı ayrı: o çalışır.
             Project other = createProject();
@@ -169,7 +169,7 @@ class LimitsControllerTests {
         long a = createTest("A", "/accounts");
         long b = createTest("B", "/accounts");
         long c = createTest("C", "/accounts");
-        long scenarioId = create("scenarios", "{\"name\": \"Uzun\", \"testCaseIds\": [" + a + "," + b + "," + c + "]}");
+        long scenarioId = create("scenarios", "{\"name\": \"Uzun-" + UUID.randomUUID() + "\", \"testCaseIds\": [" + a + "," + b + "," + c + "]}");
 
         MvcTestResult result = run("scenarios", scenarioId);
 
@@ -187,7 +187,7 @@ class LimitsControllerTests {
         long a = createTest("A", "/accounts");
         long b = createTest("B", "/accounts");
         long c = createTest("C", "/accounts");
-        long suiteId = create("test-suites", "{\"name\": \"Uzun\", \"testCaseIds\": [" + a + "," + b + "," + c + "]}");
+        long suiteId = create("test-suites", "{\"name\": \"Uzun-" + UUID.randomUUID() + "\", \"testCaseIds\": [" + a + "," + b + "," + c + "]}");
 
         MvcTestResult result = run("test-suites", suiteId);
 
@@ -230,14 +230,15 @@ class LimitsControllerTests {
     }
 
     private long createTest(String name, String path) {
-        return create("test-cases", """
+        return create("projects/" + project.getId() + "/test-cases", """
                 {"name": "%s", "method": "GET", "path": "%s",
                  "assertions": [{"type": "STATUS", "operator": "EQUALS", "expected": "200"}]}
                 """.formatted(name, path));
     }
 
+    // Senaryo ve takımlar projeden bağımsız (V14); adları tüm sistemde benzersiz olmalı.
     private long create(String collection, String json) {
-        MvcTestResult result = mvc.post().uri("/api/projects/{p}/" + collection, project.getId())
+        MvcTestResult result = mvc.post().uri("/api/" + collection)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .exchange();
@@ -246,9 +247,9 @@ class LimitsControllerTests {
     }
 
     private MvcTestResult run(String collection, long id) {
-        return mvc.post().uri("/api/projects/{p}/" + collection + "/{id}/run", project.getId(), id)
+        return mvc.post().uri("/api/" + collection + "/{id}/run", id)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"environmentId\": " + dev.getId() + "}")
+                .content("{\"environments\": {\"" + project.getId() + "\": " + dev.getId() + "}}")
                 .exchange();
     }
 }

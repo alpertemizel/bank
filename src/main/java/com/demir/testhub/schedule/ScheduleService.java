@@ -4,14 +4,17 @@ import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
 import com.demir.testhub.audit.Changes;
+import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
-import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentService;
-import com.demir.testhub.project.Project;
-import com.demir.testhub.project.ProjectRepository;
+import com.demir.testhub.environment.ProjectEnvironment;
+import com.demir.testhub.scenario.Scenario;
+import com.demir.testhub.scenario.ScenarioRepository;
+import com.demir.testhub.scenario.ScenarioService;
 import com.demir.testhub.suite.TestSuite;
 import com.demir.testhub.suite.TestSuiteRepository;
+import com.demir.testhub.suite.TestSuiteService;
 import com.demir.testhub.testcase.Variables;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
@@ -20,16 +23,19 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 /**
  * Zamanlama iş kuralları:
- * - Zamanlama var olan bir projeye bağlıdır; takım ve ortam da aynı projenin olmalı (değilse 404).
- * - Bir projede aynı isimde iki zamanlama olamaz (409).
+ * - Zamanlama bir takımı YA DA bir senaryoyu çalıştırır (V17); tam olarak biri seçilmeli (değilse 400).
+ * - Zamanlama bir projeye ait değildir (V14). Takımdaki/senaryodaki her proje için bir ortam seçilmeli (değilse 400);
+ *   seçilen ortam o projenin olmalı (değilse 404). Takımda olmayan projelerin seçimi saklanmaz.
+ * - Aynı isimde iki zamanlama olamaz (409).
  * - Cron ifadesi ve saat dilimi geçerli olmalı, en az bir kez çalışmalı ve min-interval'dan sık olmamalı (400).
- * - Zamanlamada kullanılan takım ve ortam silinemez (TestSuiteService / EnvironmentService → 409).
+ * - Zamanlamada kullanılan takım, senaryo ve ortam silinemez (TestSuiteService / ScenarioService / EnvironmentService → 409).
  *
  * Zamanlayıcı için iki metot da burada (claimNextDue, recordOutcome): tabloya yazan her şey tek yerde dursun.
  */
@@ -41,25 +47,31 @@ public class ScheduleService {
     private static final int MAX_MESSAGE_LENGTH = 500;
 
     private final RunScheduleRepository scheduleRepository;
-    private final ProjectRepository projectRepository;
     private final TestSuiteRepository testSuiteRepository;
+    private final TestSuiteService testSuiteService;
+    private final ScenarioRepository scenarioRepository;
+    private final ScenarioService scenarioService;
     private final EnvironmentService environmentService;
     private final AuditService auditService;
     private final ScheduleProperties properties;
 
-    public ScheduleService(RunScheduleRepository scheduleRepository, ProjectRepository projectRepository,
-                           TestSuiteRepository testSuiteRepository, EnvironmentService environmentService,
+    public ScheduleService(RunScheduleRepository scheduleRepository, TestSuiteRepository testSuiteRepository,
+                           TestSuiteService testSuiteService, ScenarioRepository scenarioRepository,
+                           ScenarioService scenarioService, EnvironmentService environmentService,
                            AuditService auditService, ScheduleProperties properties) {
         this.scheduleRepository = scheduleRepository;
-        this.projectRepository = projectRepository;
         this.testSuiteRepository = testSuiteRepository;
+        this.testSuiteService = testSuiteService;
+        this.scenarioRepository = scenarioRepository;
+        this.scenarioService = scenarioService;
         this.environmentService = environmentService;
         this.auditService = auditService;
         this.properties = properties;
     }
 
     /** Zamanlayıcının çalıştıracağı iş: transaction bittikten sonra da kullanılabilen düz bir kopya. */
-    public record Claim(Long scheduleId, Long projectId, String name, Long suiteId, Long environmentId,
+    /** suiteId ile scenarioId'den yalnızca biri dolu. */
+    public record Claim(Long scheduleId, String name, Long suiteId, Long scenarioId, Map<Long, Long> environments,
                         Map<String, String> variables) {
 
         // Değişken değerleri loglara düşmesin.
@@ -70,16 +82,15 @@ public class ScheduleService {
     }
 
     @Transactional(readOnly = true)
-    public List<ScheduleResponse> findAll(Long projectId) {
-        ensureProjectExists(projectId);
-        return scheduleRepository.findAllByProjectIdOrderByName(projectId).stream()
-                .map(ScheduleResponse::from)
+    public List<ScheduleResponse> findAll() {
+        return scheduleRepository.findAllByOrderByName().stream()
+                .map(this::toResponse)
                 .toList();
     }
 
     @Transactional(readOnly = true)
-    public ScheduleResponse findById(Long projectId, Long id) {
-        return ScheduleResponse.from(getSchedule(projectId, id));
+    public ScheduleResponse findById(Long id) {
+        return toResponse(getSchedule(id));
     }
 
     // Veritabanına hiç dokunmuyor; NOT_SUPPORTED ile boşuna bağlantı/transaction açılmaz.
@@ -94,50 +105,48 @@ public class ScheduleService {
         return new CronPreviewResponse(normalized, zone.getId(), CronRules.upcoming(expression, zone, now, PREVIEW_COUNT));
     }
 
-    public ScheduleResponse create(Long projectId, ScheduleRequest request) {
-        Project project = projectRepository.findById(projectId)
-                .orElseThrow(() -> new NotFoundException("Proje bulunamadı: " + projectId));
+    public ScheduleResponse create(ScheduleRequest request) {
         String name = request.name().trim();
-        if (scheduleRepository.existsByProjectIdAndName(projectId, name)) {
-            throw new ConflictException("Bu projede bu isimde bir zamanlama zaten var: " + name);
+        if (scheduleRepository.existsByName(name)) {
+            throw new ConflictException("Bu isimde bir zamanlama zaten var: " + name);
         }
-        RunSchedule schedule = new RunSchedule(project);
-        apply(schedule, projectId, name, request);
+        RunSchedule schedule = new RunSchedule();
+        String environments = apply(schedule, name, request);
         RunSchedule saved = scheduleRepository.save(schedule);
-        auditService.record(projectId, AuditAction.CREATE, AuditTargetType.SCHEDULE, saved.getId(), name,
-                describe(saved));
-        return ScheduleResponse.from(saved);
+        auditService.record(null, AuditAction.CREATE, AuditTargetType.SCHEDULE, saved.getId(), name,
+                describe(saved, environments));
+        return toResponse(saved);
     }
 
-    public ScheduleResponse update(Long projectId, Long id, ScheduleRequest request) {
-        RunSchedule schedule = getSchedule(projectId, id);
+    public ScheduleResponse update(Long id, ScheduleRequest request) {
+        RunSchedule schedule = getSchedule(id);
         String name = request.name().trim();
-        if (scheduleRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
-            throw new ConflictException("Bu projede bu isimde bir zamanlama zaten var: " + name);
+        if (scheduleRepository.existsByNameAndIdNot(name, id)) {
+            throw new ConflictException("Bu isimde bir zamanlama zaten var: " + name);
         }
         String oldName = schedule.getName();
-        String oldSuite = schedule.getSuite().getName();
-        String oldEnvironment = schedule.getEnvironment().getName();
+        String oldTarget = schedule.targetLabel();
+        String oldEnvironment = summary(schedule.getEnvironments());
         String oldCron = schedule.getCron();
         String oldZone = schedule.getTimeZone();
         boolean oldEnabled = schedule.isEnabled();
-        apply(schedule, projectId, name, request);
+        String newEnvironment = apply(schedule, name, request);
         String changes = new Changes()
                 .add("Ad", oldName, name)
-                .add("Takım", oldSuite, schedule.getSuite().getName())
-                .add("Ortam", oldEnvironment, schedule.getEnvironment().getName())
+                .add("Çalıştırılan", oldTarget, schedule.targetLabel())
+                .add("Ortam", oldEnvironment, newEnvironment)
                 .add("Cron", oldCron, schedule.getCron())
                 .add("Saat dilimi", oldZone, schedule.getTimeZone())
                 .add("Durum", onOff(oldEnabled), onOff(schedule.isEnabled()))
                 .summary();
-        auditService.record(projectId, AuditAction.UPDATE, AuditTargetType.SCHEDULE, id, name, changes);
-        return ScheduleResponse.from(scheduleRepository.saveAndFlush(schedule));
+        auditService.record(null, AuditAction.UPDATE, AuditTargetType.SCHEDULE, id, name, changes);
+        return toResponse(scheduleRepository.saveAndFlush(schedule));
     }
 
-    public void delete(Long projectId, Long id) {
-        RunSchedule schedule = getSchedule(projectId, id);
+    public void delete(Long id) {
+        RunSchedule schedule = getSchedule(id);
         scheduleRepository.delete(schedule);
-        auditService.record(projectId, AuditAction.DELETE, AuditTargetType.SCHEDULE, id, schedule.getName(), null);
+        auditService.record(null, AuditAction.DELETE, AuditTargetType.SCHEDULE, id, schedule.getName(), null);
     }
 
     /**
@@ -157,8 +166,10 @@ public class ScheduleService {
                 // İfade bir daha çalışmayacak (kayıtta denetlendi ama takvim ilerledi): kendiliğinden kapanır.
                 schedule.setEnabled(false);
             }
-            return new Claim(schedule.getId(), schedule.getProject().getId(), schedule.getName(),
-                    schedule.getSuite().getId(), schedule.getEnvironment().getId(), Map.copyOf(schedule.getVariables()));
+            return new Claim(schedule.getId(), schedule.getName(),
+                    schedule.getSuite() == null ? null : schedule.getSuite().getId(),
+                    schedule.getScenario() == null ? null : schedule.getScenario().getId(),
+                    Map.copyOf(schedule.getEnvironments()), Map.copyOf(schedule.getVariables()));
         });
     }
 
@@ -168,12 +179,40 @@ public class ScheduleService {
                 schedule.recordOutcome(runAt, runId, status, truncate(message)));
     }
 
-    /** İsteği doğrulayıp entity'ye yazar; sonraki çalışma anını da hesaplar. */
-    private void apply(RunSchedule schedule, Long projectId, String name, ScheduleRequest request) {
-        TestSuite suite = testSuiteRepository.findByIdAndProjectId(request.suiteId(), projectId)
-                .orElseThrow(() -> new NotFoundException("Takım bulunamadı: " + request.suiteId()));
-        Environment environment = environmentService.getEnvironment(projectId, request.environmentId());
+    /**
+     * İsteği doğrulayıp entity'ye yazar; sonraki çalışma anını da hesaplar.
+     *
+     * @return seçilen ortamların özeti (denetim kaydı için), ör. "Auth: DEV, PayHub: TEST"
+     */
+    private String apply(RunSchedule schedule, String name, ScheduleRequest request) {
+        // Takım ya da senaryo: tam olarak biri seçilmeli (veritabanındaki CHECK'in aynısı, ama anlaşılır mesajla).
+        if ((request.suiteId() == null) == (request.scenarioId() == null)) {
+            throw new BadRequestException("Bir test seti ya da bir senaryo seçilmeli (ikisi birden değil)");
+        }
         Variables.checkInput(request.variables());
+        TestSuite suite = null;
+        Scenario scenario = null;
+        List<Long> projectIds;
+        // Eksik değişkeni kaydederken yakala: gece 02:00'de ERROR almaktansa kullanıcı şimdi görsün.
+        // Varsayılanlar sonradan silinirse çalışma anındaki kontrol (SuiteRunService/ScenarioRunService) yine yakalar.
+        if (request.suiteId() != null) {
+            suite = testSuiteRepository.findById(request.suiteId())
+                    .orElseThrow(() -> new NotFoundException("Test seti bulunamadı: " + request.suiteId()));
+            TestSuiteService.Loaded loaded = testSuiteService.load(suite.getId());
+            loaded.startingVariables(request.variables(), "Zamanlamada eksik değişken");
+            projectIds = loaded.projectIds();
+        } else {
+            scenario = scenarioRepository.findById(request.scenarioId())
+                    .orElseThrow(() -> new NotFoundException("Senaryo bulunamadı: " + request.scenarioId()));
+            ScenarioService.Loaded loaded = scenarioService.load(scenario.getId());
+            loaded.startingVariables(request.variables(), "Zamanlamada eksik değişken");
+            projectIds = loaded.projectIds();
+        }
+        Map<Long, ProjectEnvironment> environments = environmentService.resolveSelection(
+                projectIds, request.environments());
+        // Yalnızca takımdaki/senaryodaki projelerin seçimi saklanır; istekteki fazlalıklar atılır.
+        Map<Long, Long> selection = new LinkedHashMap<>();
+        environments.forEach((projectId, e) -> selection.put(projectId, e.environmentId()));
 
         String cron = CronRules.normalize(request.cron());
         CronExpression expression = CronRules.parse(cron);
@@ -183,21 +222,34 @@ public class ScheduleService {
 
         schedule.setName(name);
         schedule.setSuite(suite);
-        schedule.setEnvironment(environment);
+        schedule.setScenario(scenario);
+        schedule.setEnvironments(selection);
         schedule.setCron(cron);
         schedule.setTimeZone(zone.getId());
         schedule.setVariables(Map.copyOf(request.variables()));
         schedule.setEnabled(request.enabled());
         // Her kayıtta yeniden hesaplanır: cron değiştiyse eski zaman geçersiz, kapalıysa zaman yok.
         schedule.setNextRunAt(request.enabled() ? CronRules.next(expression, zone, now) : null);
+        return ProjectEnvironment.summary(environments.values());
+    }
+
+    private ScheduleResponse toResponse(RunSchedule schedule) {
+        return ScheduleResponse.from(schedule, environmentService.describe(schedule.getEnvironments()));
+    }
+
+    private String summary(Map<Long, Long> selection) {
+        return environmentService.describe(selection).stream()
+                .map(e -> e.projectName() + ": " + e.environmentName())
+                .reduce((a, b) -> a + ", " + b)
+                .orElse("");
     }
 
     private String zoneOrDefault(String timeZone) {
         return timeZone == null || timeZone.isBlank() ? properties.defaultTimeZone() : timeZone;
     }
 
-    private static String describe(RunSchedule s) {
-        return "Takım: " + s.getSuite().getName() + "; ortam: " + s.getEnvironment().getName() + "; cron: "
+    private static String describe(RunSchedule s, String environments) {
+        return s.targetLabel() + "; ortam: " + environments + "; cron: "
                 + s.getCron() + " (" + s.getTimeZone() + "); " + onOff(s.isEnabled());
     }
 
@@ -212,16 +264,8 @@ public class ScheduleService {
         return value.substring(0, MAX_MESSAGE_LENGTH - 1) + "…";
     }
 
-    private void ensureProjectExists(Long projectId) {
-        if (!projectRepository.existsById(projectId)) {
-            throw new NotFoundException("Proje bulunamadı: " + projectId);
-        }
-    }
-
-    /** Zamanlama bu projeye ait değilse de "bulunamadı" sayılır. */
-    private RunSchedule getSchedule(Long projectId, Long id) {
-        ensureProjectExists(projectId);
-        return scheduleRepository.findByIdAndProjectId(id, projectId)
+    private RunSchedule getSchedule(Long id) {
+        return scheduleRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Zamanlama bulunamadı: " + id));
     }
 }

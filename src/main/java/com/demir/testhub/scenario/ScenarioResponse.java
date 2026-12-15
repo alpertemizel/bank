@@ -1,23 +1,36 @@
 package com.demir.testhub.scenario;
 
+import com.demir.testhub.project.ProjectRef;
+
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
- * API'nin dışarıya döndüğü senaryo görünümü. Adımlarda testin adı, method'u ve path'i de var;
+ * API'nin dışarıya döndüğü senaryo görünümü. Adımlarda testin adı, method'u, path'i ve projesi de var;
  * ekran her adım için ayrıca test sorgulamak zorunda kalmasın.
+ *
+ * @param projects         senaryodaki projeler, adımlarda ilk geçtikleri sırayla. Çalıştırma ekranı her biri için
+ *                         bir ortam seçtirir.
+ * @param defaultVariables varsayılan başlangıç değişkenleri
+ * @param inputVariables   çalıştırırken dışarıdan verilmesi gereken değişkenler, adımlarda ilk geçtikleri sırayla:
+ *                         adımlarda kullanılıp önceki adımlarca çekilmeyenler (bkz. InputVariables). Çalıştırma
+ *                         ekranı bunlar için hazır satır açar; varsayılanı olmayan boş bırakılırsa çalıştırmaz.
  */
 public record ScenarioResponse(
         Long id,
-        Long projectId,
         String name,
         String description,
+        List<ProjectRef> projects,
         List<Step> steps,
+        Map<String, String> defaultVariables,
+        List<String> inputVariables,
         Instant createdAt,
         Instant updatedAt
 ) {
 
     /** @param position 1'den başlayan adım numarası (ekranda "1. adım" diye gösterilir) */
-    public record Step(int position, Long testCaseId, String testCaseName, String method, String path) {
+    public record Step(int position, Long testCaseId, String testCaseName, String method, String path,
+                       Long projectId, String projectName) {
     }
 }

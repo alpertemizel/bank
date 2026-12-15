@@ -1,6 +1,8 @@
 import { CheckCircle2, ChevronDown, ChevronRight, MinusCircle, XCircle } from 'lucide-react'
 import { useState } from 'react'
+import { environmentsLabel } from '../api/environments'
 import type { ScenarioRunResponse, StepStatus } from '../api/scenarios'
+import StepProject from './StepProject'
 import TestRunResult from './TestRunResult'
 
 const statusLabels: Record<StepStatus, string> = {
@@ -17,8 +19,11 @@ function StatusIcon({ status }: { status: StepStatus }) {
 
 // Senaryo sonucu: özet ("3/3 adım başarılı") ve adım listesi. Bir adıma tıklanınca o adımın ayrıntılı
 // test sonucu (doğrulamalar, çekilen değişkenler, istek/yanıt) altında açılır.
-// projectId: verilirse adımların regresyon bölümünde "referansı sıfırla" düğmesi çıkar.
-export default function ScenarioRunResult({ result, projectId }: { result: ScenarioRunResponse; projectId?: number }) {
+// Her adımın regresyon bölümündeki "referansı sıfırla" düğmesi adımın kendi projesiyle çalışır.
+// fallbackProjectId: projesi kayıtlı olmayan eski adımlar için (V14 öncesi tek projeli kayıtlar).
+type Props = { result: ScenarioRunResponse; fallbackProjectId?: number }
+
+export default function ScenarioRunResult({ result, fallbackProjectId }: Props) {
   // Başta ilk kalan adım açık gelsin: kullanıcı en çok onu merak eder.
   const firstFailed = result.steps.find((s) => s.status === 'FAILED')?.position ?? null
   const [openPosition, setOpenPosition] = useState<number | null>(firstFailed)
@@ -31,7 +36,7 @@ export default function ScenarioRunResult({ result, projectId }: { result: Scena
         </span>
         <span className="font-semibold">{result.scenarioName}</span>
         <span className="text-sm text-muted">
-          {result.environmentName} · {new Date(result.startedAt).toLocaleTimeString('tr-TR')} · {result.durationMs} ms
+          {environmentsLabel(result.environments, result.environmentName)} · {new Date(result.startedAt).toLocaleTimeString('tr-TR')} · {result.durationMs} ms
         </span>
         <span className="text-sm text-muted">
           {result.passedSteps}/{result.totalSteps} adım başarılı
@@ -60,6 +65,7 @@ export default function ScenarioRunResult({ result, projectId }: { result: Scena
               >
                 <StatusIcon status={step.status} />
                 <span className="w-6 text-sm text-muted">{step.position}.</span>
+                <StepProject name={step.projectName} />
                 <span className={step.status === 'SKIPPED' ? 'text-muted' : 'font-semibold'}>{step.testCaseName}</span>
                 <span className="text-sm text-muted">{statusLabels[step.status]}</span>
                 {step.result?.exchange && (
@@ -73,7 +79,7 @@ export default function ScenarioRunResult({ result, projectId }: { result: Scena
               </button>
               {open && step.result && (
                 <div className="px-3 pb-3">
-                  <TestRunResult result={step.result} projectId={projectId} />
+                  <TestRunResult result={step.result} projectId={step.result.projectId ?? fallbackProjectId} />
                 </div>
               )}
             </li>

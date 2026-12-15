@@ -47,8 +47,9 @@ export type FailingTest = {
 
 export type RecentRun = {
   id: number
-  projectId: number
-  projectName: string
+  // Yalnızca tek projeli çalıştırmada dolu. Çok projeli senaryo/takımda null; projectName "Auth, PayHub" gibi.
+  projectId: number | null
+  projectName: string | null
   kind: RunKind
   targetName: string
   environmentName: string

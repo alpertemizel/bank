@@ -1,22 +1,33 @@
-// Backend'deki /api/projects/{projectId}/scenarios uç noktalarıyla konuşan fonksiyonlar.
+// Backend'deki /api/scenarios uç noktalarıyla konuşan fonksiyonlar.
+// Senaryolar projeye bağlı değil: adımlar farklı projelerin (mikroservislerin) testleri olabilir.
 import { request } from './client'
+import type { EnvironmentChoice } from './environments'
+import type { ProjectRef } from './projects'
 import type { TestRunResponse } from './testCases'
 
-// Senaryonun bir adımı: hangi test, kaçıncı sırada. position 1'den başlar.
+// Senaryonun bir adımı: hangi projenin hangi testi, kaçıncı sırada. position 1'den başlar.
 export type ScenarioStep = {
   position: number
   testCaseId: number
   testCaseName: string
   method: string
   path: string
+  projectId: number
+  projectName: string
 }
 
 export type Scenario = {
   id: number
-  projectId: number
   name: string
   description: string | null
+  // Adımlarda geçen projeler, ilk geçtikleri sırayla. Çalıştırırken her biri için bir ortam seçilir.
+  projects: ProjectRef[]
   steps: ScenarioStep[]
+  // Varsayılan başlangıç değişkenleri; çalıştırırken girilen değer bunların üzerine yazar.
+  defaultVariables: Record<string, string>
+  // Çalıştırırken dışarıdan verilmesi gereken değişkenler: adımlarda kullanılıp önceki adımlarca çekilmeyenler.
+  // Varsayılanı olmayan biri boş kalırsa backend senaryoyu başlatmaz (400).
+  inputVariables: string[]
   createdAt: string
   updatedAt: string
 }
@@ -26,6 +37,8 @@ export type ScenarioRequest = {
   name: string
   description: string | null
   testCaseIds: number[]
+  // Düz metin saklanır: adı token/şifre gibi olan değişken kabul edilmez.
+  defaultVariables: Record<string, string>
 }
 
 // SKIPPED: önceki bir adım kaldığı için bu adım hiç çalıştırılmadı (result null).
@@ -35,6 +48,9 @@ export type ScenarioStepResult = {
   position: number
   testCaseId: number
   testCaseName: string
+  // Eski (çok projeli düzen öncesi) kayıtlarda yok; bu yüzden "?".
+  projectId?: number
+  projectName?: string
   status: StepStatus
   result: TestRunResponse | null
 }
@@ -42,8 +58,9 @@ export type ScenarioStepResult = {
 export type ScenarioRunResponse = {
   scenarioId: number
   scenarioName: string
-  environmentId: number
-  environmentName: string
+  // Proje başına seçilen ortamlar. Eski kayıtlarda bunun yerine tek bir environmentName var.
+  environments?: EnvironmentChoice[]
+  environmentName?: string
   startedAt: string
   durationMs: number
   passed: boolean
@@ -52,36 +69,38 @@ export type ScenarioRunResponse = {
   // Süre sınırı gibi bir sınır yüzünden erken durduysa nedeni; eski geçmiş kayıtlarında yok.
   stopReason?: string | null
   steps: ScenarioStepResult[]
+  // Geçmişteki kaydın numarası; yalnızca çalıştırma yanıtında dolu.
+  runId?: number | null
 }
 
-function basePath(projectId: number): string {
-  return `/api/projects/${projectId}/scenarios`
+// Proje id'si → ortam id'si. JSON'da nesne anahtarları metindir: {"3": 7, "5": 9}.
+export type EnvironmentMap = Record<number, number>
+
+const BASE = '/api/scenarios'
+
+export function listScenarios(): Promise<Scenario[]> {
+  return request<Scenario[]>(BASE)
 }
 
-export function listScenarios(projectId: number): Promise<Scenario[]> {
-  return request<Scenario[]>(basePath(projectId))
+export function createScenario(body: ScenarioRequest): Promise<Scenario> {
+  return request<Scenario>(BASE, { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function createScenario(projectId: number, body: ScenarioRequest): Promise<Scenario> {
-  return request<Scenario>(basePath(projectId), { method: 'POST', body: JSON.stringify(body) })
+export function updateScenario(id: number, body: ScenarioRequest): Promise<Scenario> {
+  return request<Scenario>(`${BASE}/${id}`, { method: 'PUT', body: JSON.stringify(body) })
 }
 
-export function updateScenario(projectId: number, id: number, body: ScenarioRequest): Promise<Scenario> {
-  return request<Scenario>(`${basePath(projectId)}/${id}`, { method: 'PUT', body: JSON.stringify(body) })
-}
-
-export function deleteScenario(projectId: number, id: number): Promise<void> {
-  return request<void>(`${basePath(projectId)}/${id}`, { method: 'DELETE' })
+export function deleteScenario(id: number): Promise<void> {
+  return request<void>(`${BASE}/${id}`, { method: 'DELETE' })
 }
 
 export function runScenario(
-  projectId: number,
   id: number,
-  environmentId: number,
+  environments: EnvironmentMap,
   variables: Record<string, string>,
 ): Promise<ScenarioRunResponse> {
-  return request<ScenarioRunResponse>(`${basePath(projectId)}/${id}/run`, {
+  return request<ScenarioRunResponse>(`${BASE}/${id}/run`, {
     method: 'POST',
-    body: JSON.stringify({ environmentId, variables }),
+    body: JSON.stringify({ environments, variables }),
   })
 }

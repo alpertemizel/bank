@@ -20,6 +20,22 @@ export type EnvironmentRequest = {
   baseUrl: string
 }
 
+// Çok projeli bir çalıştırmada bir projenin hangi ortamda çalıştığı (backend'deki EnvironmentChoice).
+export type EnvironmentChoice = {
+  projectId: number
+  projectName: string
+  environmentId: number
+  environmentName: string
+}
+
+// Ekranda gösterilecek kısa ortam metni. Tek proje: "DEV". Birden çok: "Auth: DEV, PayHub: TEST".
+// fallback: eski (V14 öncesi) kayıtlarda environments yok, yalnızca environmentName var.
+export function environmentsLabel(choices: EnvironmentChoice[] | undefined, fallback?: string): string {
+  if (!choices || choices.length === 0) return fallback ?? ''
+  if (choices.length === 1) return choices[0].environmentName
+  return choices.map((c) => `${c.projectName}: ${c.environmentName}`).join(', ')
+}
+
 // Ortak yol parçası: her fonksiyonda aynı adresi tekrar yazmamak için.
 function basePath(projectId: number): string {
   return `/api/projects/${projectId}/environments`

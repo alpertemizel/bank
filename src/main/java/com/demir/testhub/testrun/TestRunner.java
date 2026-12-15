@@ -29,7 +29,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Test motoru: bir test case'i bir ortamda çalıştırır.
@@ -49,9 +48,6 @@ public class TestRunner {
 
     private static final Logger log = LoggerFactory.getLogger(TestRunner.class);
 
-    // Adı bunlardan birini içeren değişkenlerin değeri ekranda hiç gösterilmez, metin içinde de maskelenir.
-    private static final Pattern SECRET_NAME =
-            Pattern.compile("(?i)(token|password|passwd|secret|api_?key|credential|cvv)");
     // Ekrana dönen gerçek değerlerin üst sınırı; büyük gövdenin tamamı zaten "exchange" içinde.
     private static final int MAX_ACTUAL_LENGTH = 1000;
 
@@ -146,7 +142,7 @@ public class TestRunner {
                 passed ? "GEÇTİ" : "KALDI", assertionResults.size(),
                 regression == null ? "" : ", regresyon " + regression.status());
 
-        TestRunResponse response = new TestRunResponse(testCase.id(), testCase.name(), environment.getId(),
+        TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
                 environment.getName(), startedAt, passed, null, exchange, assertionResults, extractionResults,
                 regression, null);
         return new Outcome(response, variables);
@@ -169,7 +165,7 @@ public class TestRunner {
     private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt,
                            Map<String, String> variables, String error) {
         log.info("Test çalıştırılamadı: '{}' ortam={} -> {}", testCase.name(), environment.getName(), error);
-        TestRunResponse response = new TestRunResponse(testCase.id(), testCase.name(), environment.getId(),
+        TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
                 environment.getName(), startedAt, false, error, null, List.of(), List.of(),
                 regressionService.check(testCase, environment, null, false, startedAt), null);
         return new Outcome(response, variables);
@@ -190,7 +186,8 @@ public class TestRunner {
     }
 
     static boolean isSecretName(String name) {
-        return SECRET_NAME.matcher(name).find();
+        // Kural tek yerde (Variables): senaryo varsayılanları da aynı kuralla sır olanları reddeder.
+        return Variables.isSecretName(name);
     }
 
     private static String displayValue(String variable, String value, SecretMasker masker) {

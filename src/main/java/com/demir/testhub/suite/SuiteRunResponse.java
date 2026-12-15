@@ -1,5 +1,6 @@
 package com.demir.testhub.suite;
 
+import com.demir.testhub.environment.EnvironmentChoice;
 import com.demir.testhub.testrun.TestRunResponse;
 
 import java.time.Instant;
@@ -12,6 +13,7 @@ import java.util.List;
  * aşılırsa kalan testler çalışmaz, "results" takımdan kısa kalır ve stopReason nedenini söyler.
  * Her testin sonucu tek test çalıştırmasıyla aynı yapıdadır (TestRunResponse); geçti/kaldı onun "passed" alanında.
  *
+ * @param environments her proje için kullanılan ortam
  * @param passed      tüm testler geçti
  * @param passedTests geçen test sayısı ("8/10 test başarılı" gibi gösterim için)
  * @param durationMs  tüm takımın süresi
@@ -24,8 +26,7 @@ import java.util.List;
 public record SuiteRunResponse(
         Long suiteId,
         String suiteName,
-        Long environmentId,
-        String environmentName,
+        List<EnvironmentChoice> environments,
         Instant startedAt,
         long durationMs,
         boolean passed,
@@ -38,7 +39,7 @@ public record SuiteRunResponse(
 
     /** Record'lar değiştirilemez; runId'li bir kopyasını döner. */
     public SuiteRunResponse withRunId(Long runId) {
-        return new SuiteRunResponse(suiteId, suiteName, environmentId, environmentName, startedAt, durationMs, passed,
+        return new SuiteRunResponse(suiteId, suiteName, environments, startedAt, durationMs, passed,
                 passedTests, totalTests, stopReason, results, runId);
     }
 }

@@ -7,125 +7,156 @@ import com.demir.testhub.audit.Changes;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
-import com.demir.testhub.project.Project;
-import com.demir.testhub.project.ProjectRepository;
+import com.demir.testhub.project.ProjectNames;
+import com.demir.testhub.project.ProjectRef;
 import com.demir.testhub.testcase.TestCaseResponse;
+import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseService;
+import com.demir.testhub.testcase.Variables;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * Takım iş kuralları:
- * - Takım her zaman var olan bir projeye bağlıdır (proje yoksa 404).
- * - Bir projede aynı isimde iki takım olamaz (409).
- * - Her test aynı projenin olmalı (değilse 404) ve takımda bir kez geçmeli (değilse 400).
+ * - Takım bir projeye ait değildir (V14); farklı projelerin testlerini içerebilir.
+ * - Aynı isimde iki takım olamaz (409).
+ * - Her test var olmalı (değilse 404) ve takımda bir kez geçmeli (değilse 400).
  * - Takımda kullanılan test silinemez (TestCaseService.delete → 409).
  * - Bir zamanlamada kullanılan takım silinemez (409).
+ * - Testlerin dışarıdan istediği (sır olmayan) her değişkenin varsayılanı olmalı (400): takım tek tıkla çalışır.
  */
 @Service
 @Transactional
 public class TestSuiteService {
 
     private final TestSuiteRepository testSuiteRepository;
-    private final ProjectRepository projectRepository;
     private final TestCaseService testCaseService;
+    private final ProjectNames projectNames;
     private final AuditService auditService;
 
-    public TestSuiteService(TestSuiteRepository testSuiteRepository, ProjectRepository projectRepository,
-                            TestCaseService testCaseService, AuditService auditService) {
+    public TestSuiteService(TestSuiteRepository testSuiteRepository, TestCaseService testCaseService,
+                            ProjectNames projectNames, AuditService auditService) {
         this.testSuiteRepository = testSuiteRepository;
-        this.projectRepository = projectRepository;
         this.testCaseService = testCaseService;
+        this.projectNames = projectNames;
         this.auditService = auditService;
     }
 
     /** Takım ve testlerinin tam hali (çalıştırma motoru için). */
     public record Loaded(TestSuiteResponse suite, List<TestCaseResponse> testCases) {
+
+        /** Testlerdeki projeler, ilk geçtikleri sırayla (her biri için bir ortam seçilecek). */
+        public List<Long> projectIds() {
+            return List.copyOf(new LinkedHashSet<>(testCases.stream().map(TestCaseResponse::projectId).toList()));
+        }
+
+        /**
+         * Testlerin başlayacağı değişkenler: önce takımın varsayılanları, üstüne verilenler (verilen kazanır).
+         * Takımın dışarıdan istediği bir değişken yine de yoksa 400: takım hiç başlamaz, eksik baştan söylenir.
+         * Elle çalıştırma ve zamanlama (hem kaydederken hem çalışırken) aynı kuralı kullanır.
+         *
+         * @param context hata mesajının başı, ör. "Eksik başlangıç değişkeni"
+         */
+        public Map<String, String> startingVariables(Map<String, String> given, String context) {
+            Map<String, String> variables = new LinkedHashMap<>(suite.defaultVariables());
+            variables.putAll(given);
+            List<String> missing = InputVariables.missing(suite.inputVariables(), variables);
+            if (!missing.isEmpty()) {
+                throw new BadRequestException(context + ": " + String.join(", ", missing));
+            }
+            return variables;
+        }
     }
 
     @Transactional(readOnly = true)
-    public List<TestSuiteResponse> findAll(Long projectId) {
-        ensureProjectExists(projectId);
-        List<TestSuite> suites = testSuiteRepository.findAllByProjectIdOrderByName(projectId);
+    public List<TestSuiteResponse> findAll() {
+        List<TestSuite> suites = testSuiteRepository.findAllByOrderByName();
         // Tüm takımların testlerini tek sorguda getir ("N+1" sorunu, bkz. ScenarioService.findAll).
         var allIds = new HashSet<Long>();
         suites.forEach(s -> allIds.addAll(s.getTestCaseIds()));
-        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(projectId, allIds);
-        return suites.stream().map(s -> toResponse(s, testCases)).toList();
+        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(allIds);
+        Map<Long, String> names = namesOf(testCases);
+        return suites.stream().map(s -> toResponse(s, testCases, names)).toList();
     }
 
     @Transactional(readOnly = true)
-    public TestSuiteResponse findById(Long projectId, Long id) {
-        return load(projectId, id).suite();
+    public TestSuiteResponse findById(Long id) {
+        return load(id).suite();
     }
 
     @Transactional(readOnly = true)
-    public Loaded load(Long projectId, Long id) {
-        TestSuite suite = getSuite(projectId, id);
-        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(projectId, suite.getTestCaseIds());
-        return new Loaded(toResponse(suite, testCases),
+    public Loaded load(Long id) {
+        TestSuite suite = getSuite(id);
+        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(suite.getTestCaseIds());
+        return new Loaded(toResponse(suite, testCases, namesOf(testCases)),
                 suite.getTestCaseIds().stream().map(testCases::get).toList());
     }
 
-    public TestSuiteResponse create(Long projectId, TestSuiteRequest request) {
-        Project project = projectRepository.findById(projectId)
-                .orElseThrow(() -> new NotFoundException("Proje bulunamadı: " + projectId));
+    public TestSuiteResponse create(TestSuiteRequest request) {
         String name = request.name().trim();
-        if (testSuiteRepository.existsByProjectIdAndName(projectId, name)) {
-            throw new ConflictException("Bu projede bu isimde bir takım zaten var: " + name);
+        if (testSuiteRepository.existsByName(name)) {
+            throw new ConflictException("Bu isimde bir test seti zaten var: " + name);
         }
-        TestSuite suite = new TestSuite(project);
-        Map<Long, TestCaseResponse> testCases = apply(suite, projectId, name, request);
+        TestSuite suite = new TestSuite();
+        Map<Long, TestCaseResponse> testCases = apply(suite, name, request);
         TestSuite saved = testSuiteRepository.save(suite);
-        auditService.record(projectId, AuditAction.CREATE, AuditTargetType.TEST_SUITE, saved.getId(), name,
+        auditService.record(null, AuditAction.CREATE, AuditTargetType.TEST_SUITE, saved.getId(), name,
                 saved.getTestCaseIds().size() + " test");
-        return toResponse(saved, testCases);
+        return toResponse(saved, testCases, namesOf(testCases));
     }
 
-    public TestSuiteResponse update(Long projectId, Long id, TestSuiteRequest request) {
-        TestSuite suite = getSuite(projectId, id);
+    public TestSuiteResponse update(Long id, TestSuiteRequest request) {
+        TestSuite suite = getSuite(id);
         String name = request.name().trim();
-        if (testSuiteRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
-            throw new ConflictException("Bu projede bu isimde bir takım zaten var: " + name);
+        if (testSuiteRepository.existsByNameAndIdNot(name, id)) {
+            throw new ConflictException("Bu isimde bir test seti zaten var: " + name);
         }
         String oldName = suite.getName();
         // List.copyOf: apply() listeyi değiştirmeden önce eski halinin kopyası.
         List<Long> oldIds = List.copyOf(suite.getTestCaseIds());
-        Map<Long, TestCaseResponse> testCases = apply(suite, projectId, name, request);
+        Map<String, String> oldDefaults = Map.copyOf(suite.getDefaultVariables());
+        Map<Long, TestCaseResponse> testCases = apply(suite, name, request);
         String changes = new Changes()
                 .add("Ad", oldName, name)
                 .add("Test sırası", oldIds, suite.getTestCaseIds())
+                // Denetim kaydına yalnızca adlar yazılır (bkz. ScenarioService.update).
+                .add("Varsayılan değişkenler", new TreeSet<>(oldDefaults.keySet()),
+                        new TreeSet<>(suite.getDefaultVariables().keySet()))
                 .summary();
-        auditService.record(projectId, AuditAction.UPDATE, AuditTargetType.TEST_SUITE, id, name, changes);
-        return toResponse(testSuiteRepository.saveAndFlush(suite), testCases);
+        auditService.record(null, AuditAction.UPDATE, AuditTargetType.TEST_SUITE, id, name, changes);
+        return toResponse(testSuiteRepository.saveAndFlush(suite), testCases, namesOf(testCases));
     }
 
-    public void delete(Long projectId, Long id) {
-        TestSuite suite = getSuite(projectId, id);
+    public void delete(Long id) {
+        TestSuite suite = getSuite(id);
         // Zamanlamanın takımı sessizce kaybolmasın: kullanıcı önce zamanlamayı silmeli (bkz. V13__run_schedule.sql).
         if (testSuiteRepository.isUsedInSchedule(id)) {
-            throw new ConflictException("Bu takım bir zamanlamada kullanılıyor. Önce zamanlamayı silin.");
+            throw new ConflictException("Bu test seti bir zamanlamada kullanılıyor. Önce zamanlamayı silin.");
         }
         testSuiteRepository.delete(suite);
-        auditService.record(projectId, AuditAction.DELETE, AuditTargetType.TEST_SUITE, id, suite.getName(), null);
+        auditService.record(null, AuditAction.DELETE, AuditTargetType.TEST_SUITE, id, suite.getName(), null);
     }
 
     /** İsteği doğrulayıp entity'ye yazar; testleri de döner (yanıtı kurmak için). */
-    private Map<Long, TestCaseResponse> apply(TestSuite suite, Long projectId, String name, TestSuiteRequest request) {
+    private Map<Long, TestCaseResponse> apply(TestSuite suite, String name, TestSuiteRequest request) {
         // Set.add, eleman zaten varsa false döner: tekrar eden testi böyle yakalıyoruz.
         Set<Long> seen = new HashSet<>();
         for (Long testCaseId : request.testCaseIds()) {
             if (!seen.add(testCaseId)) {
-                throw new BadRequestException("Bir test takımda yalnızca bir kez yer alabilir: " + testCaseId);
+                throw new BadRequestException("Bir test, test setinde yalnızca bir kez yer alabilir: " + testCaseId);
             }
         }
-        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(projectId, request.testCaseIds());
+        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(request.testCaseIds());
         for (Long testCaseId : request.testCaseIds()) {
             if (!testCases.containsKey(testCaseId)) {
                 throw new NotFoundException("Test bulunamadı: " + testCaseId);
@@ -134,31 +165,39 @@ public class TestSuiteService {
         suite.setName(name);
         suite.setDescription(blankToNull(request.description()));
         suite.setTestCaseIds(request.testCaseIds());
+        suite.setDefaultVariables(Variables.checkDefaults(request.defaultVariables()));
+        InputVariables.requireDefaults(InputVariables.ofSuite(request.testCaseIds().stream().map(testCases::get).toList()),
+                suite.getDefaultVariables(), "Test setinin");
         return testCases;
     }
 
-    private static TestSuiteResponse toResponse(TestSuite suite, Map<Long, TestCaseResponse> testCases) {
+    private Map<Long, String> namesOf(Map<Long, TestCaseResponse> testCases) {
+        return projectNames.of(testCases.values().stream().map(TestCaseResponse::projectId).toList());
+    }
+
+    private static TestSuiteResponse toResponse(TestSuite suite, Map<Long, TestCaseResponse> testCases,
+                                                Map<Long, String> projectNames) {
         List<TestSuiteResponse.Item> items = new ArrayList<>();
+        var projectIds = new LinkedHashSet<Long>();
         List<Long> ids = suite.getTestCaseIds();
         for (int i = 0; i < ids.size(); i++) {
             TestCaseResponse testCase = testCases.get(ids.get(i));
-            items.add(new TestSuiteResponse.Item(i + 1, testCase.id(), testCase.name(), testCase.method(), testCase.path()));
+            projectIds.add(testCase.projectId());
+            items.add(new TestSuiteResponse.Item(i + 1, testCase.id(), testCase.name(), testCase.method(),
+                    testCase.path(), testCase.projectId(), projectNames.get(testCase.projectId())));
         }
-        return new TestSuiteResponse(suite.getId(), suite.getProject().getId(), suite.getName(),
-                suite.getDescription(), items, suite.getCreatedAt(), suite.getUpdatedAt());
+        List<ProjectRef> projects = projectIds.stream()
+                .map(pid -> new ProjectRef(pid, projectNames.get(pid)))
+                .toList();
+        List<String> inputs = InputVariables.ofSuite(ids.stream().map(testCases::get).toList());
+        return new TestSuiteResponse(suite.getId(), suite.getName(), suite.getDescription(), projects, items,
+                // TreeMap: JSONB anahtar sırasını korumaz; ekrana hep ada göre sıralı gitsin.
+                new TreeMap<>(suite.getDefaultVariables()), inputs, suite.getCreatedAt(), suite.getUpdatedAt());
     }
 
-    private void ensureProjectExists(Long projectId) {
-        if (!projectRepository.existsById(projectId)) {
-            throw new NotFoundException("Proje bulunamadı: " + projectId);
-        }
-    }
-
-    /** Takım bu projeye ait değilse de "bulunamadı" sayılır. */
-    private TestSuite getSuite(Long projectId, Long id) {
-        ensureProjectExists(projectId);
-        return testSuiteRepository.findByIdAndProjectId(id, projectId)
-                .orElseThrow(() -> new NotFoundException("Takım bulunamadı: " + id));
+    private TestSuite getSuite(Long id) {
+        return testSuiteRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Test seti bulunamadı: " + id));
     }
 
     private static String blankToNull(String value) {

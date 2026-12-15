@@ -234,7 +234,7 @@ class RegressionControllerTests {
     }
 
     private long lastRunId(long testCaseId) {
-        MvcTestResult runs = mvc.get().uri("/api/projects/{p}/runs?kind=TEST&targetId={t}", payHub.getId(), testCaseId)
+        MvcTestResult runs = mvc.get().uri("/api/runs?kind=TEST&targetId={t}", testCaseId)
                 .exchange();
         return ((Number) JsonPath.read(body(runs), "$.items[0].id"))
                 .longValue();

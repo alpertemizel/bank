@@ -32,12 +32,12 @@ const actionBadges: Record<AuditAction, string> = {
 }
 
 const targetLabels: Record<AuditTargetType, string> = {
-  PROJECT: 'Proje',
+  PROJECT: 'API',
   ENVIRONMENT: 'Ortam',
   API_SPEC: 'API tanımı',
   TEST_CASE: 'Test',
   SCENARIO: 'Senaryo',
-  TEST_SUITE: 'Takım',
+  TEST_SUITE: 'Test seti',
   EXPLORER_REQUEST: 'Explorer isteği',
   RUN_HISTORY: 'Çalıştırma geçmişi',
   REGRESSION_BASELINE: 'Regresyon referansı',
@@ -102,7 +102,7 @@ export default function AuditPage() {
         <div className="card-body p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <select
-              aria-label="Proje"
+              aria-label="API"
               className="form-select form-select-sm w-auto"
               value={projectId ?? ''}
               onChange={(e) => {
@@ -110,7 +110,7 @@ export default function AuditPage() {
                 setPage(0)
               }}
             >
-              <option value="">Tüm projeler</option>
+              <option value="">Tüm API'ler</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
@@ -139,7 +139,7 @@ export default function AuditPage() {
                     <tr>
                       <th scope="col" className="ps-0">Zaman</th>
                       <th scope="col">Kullanıcı</th>
-                      <th scope="col">Proje</th>
+                      <th scope="col">API</th>
                       <th scope="col">İşlem</th>
                       <th scope="col">Hedef</th>
                       <th scope="col" className="pe-0">Ayrıntı</th>

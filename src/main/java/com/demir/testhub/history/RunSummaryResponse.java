@@ -1,15 +1,18 @@
 package com.demir.testhub.history;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
  * Geçmiş listesindeki bir satır: sonucun ayrıntısı (istek/yanıt) olmadan özet.
  *
- * @param environmentId ortam silindiyse null; adı environmentName'de kalır
+ * @param projectIds    çalıştırmanın dokunduğu projeler (çok projeli senaryo/takımda birden çok)
+ * @param environmentId ortam silindiyse ya da birden çok ortam kullanıldıysa null; adı environmentName'de kalır
  * @param trigger       elle mi çalıştırıldı, zamanlayıcı mı başlattı
  */
 public record RunSummaryResponse(
         Long id,
+        List<Long> projectIds,
         RunKind kind,
         Long targetId,
         String targetName,
@@ -24,7 +27,8 @@ public record RunSummaryResponse(
 ) {
 
     static RunSummaryResponse from(RunRecord record) {
-        return new RunSummaryResponse(record.getId(), record.getKind(), record.getTargetId(), record.getTargetName(),
+        return new RunSummaryResponse(record.getId(), record.getProjectIds().stream().sorted().toList(),
+                record.getKind(), record.getTargetId(), record.getTargetName(),
                 record.getEnvironmentId(), record.getEnvironmentName(), record.getStartedAt(), record.getDurationMs(),
                 record.isPassed(), record.getPassedCount(), record.getTotalCount(), record.getTrigger());
     }

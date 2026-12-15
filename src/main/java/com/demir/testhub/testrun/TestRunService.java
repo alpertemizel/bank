@@ -50,7 +50,7 @@ public class TestRunService {
         }
 
         long durationMs = Duration.between(result.startedAt(), Instant.now()).toMillis();
-        Long runId = runHistoryService.record(new NewRun(projectId, RunKind.TEST, testCase.id(), testCase.name(),
+        Long runId = runHistoryService.record(NewRun.singleProject(projectId, RunKind.TEST, testCase.id(), testCase.name(),
                 environment.getId(), environment.getName(), result.startedAt(), durationMs, result.passed(),
                 result.passed() ? 1 : 0, 1, result, RunTrigger.MANUAL));
         return result.withRunId(runId);

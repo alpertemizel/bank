@@ -31,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Takım uçtan uca testi: testleri kaydet → takıma koy → çalıştır.
  * Hedef olarak 127.0.0.1'de küçük bir sahte servis (ScenarioControllerTests ile aynı yöntem).
+ * Takımlar projelerden bağımsız (V14); çoğu test tek projeyle (PayHub), biri iki projeyle çalışır.
  */
 @SpringBootTest(properties = {
         "testhub.outbound.allowed-hosts=127.0.0.1",
@@ -45,16 +46,18 @@ class TestSuiteControllerTests {
     private final MockMvcTester mvc;
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
+    private final TestSuiteRepository testSuiteRepository;
 
     private Project payHub;
     private Environment dev;
 
     @Autowired
     TestSuiteControllerTests(MockMvcTester mvc, ProjectRepository projectRepository,
-                             EnvironmentRepository environmentRepository) {
+                             EnvironmentRepository environmentRepository, TestSuiteRepository testSuiteRepository) {
         this.mvc = mvc;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
+        this.testSuiteRepository = testSuiteRepository;
     }
 
     @BeforeAll
@@ -81,6 +84,8 @@ class TestSuiteControllerTests {
 
     @BeforeEach
     void setUp() {
+        // Takımlar projeyle birlikte silinmez (V14); önce onları temizliyoruz.
+        testSuiteRepository.deleteAll();
         projectRepository.deleteAll();
         payHub = projectRepository.save(new Project("PayHub", null));
         dev = environmentRepository.save(new Environment(payHub, "DEV", "http://127.0.0.1:" + server.getAddress().getPort()));
@@ -108,6 +113,36 @@ class TestSuiteControllerTests {
     }
 
     @Test
+    void testsFromDifferentProjectsRunInTheirOwnEnvironments() {
+        Project titan = projectRepository.save(new Project("Titan", null));
+        Environment titanUat = environmentRepository.save(
+                new Environment(titan, "UAT", "http://127.0.0.1:" + server.getAddress().getPort()));
+        long payHubTest = createTest("Hesaplar", "/accounts", "200");
+        long titanTest = createTest(titan, """
+                {"name": "Titan hesap", "method": "GET", "path": "/accounts",
+                 "assertions": [{"type": "STATUS", "operator": "EQUALS", "expected": "200"}]}
+                """);
+        long suiteId = createSuite("Çok servisli", payHubTest, titanTest);
+
+        // Titan için ortam seçilmedi → 400.
+        assertThat(run(suiteId, "{}")).hasStatus(HttpStatus.BAD_REQUEST);
+
+        MvcTestResult result = mvc.post().uri("/api/test-suites/{id}/run", suiteId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"environments\": {\"" + payHub.getId() + "\": " + dev.getId() + ", \""
+                        + titan.getId() + "\": " + titanUat.getId() + "}}")
+                .exchange();
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.results[0].environmentName").isEqualTo("DEV");
+        assertThat(result).bodyJson().extractingPath("$.results[1].environmentName").isEqualTo("UAT");
+        assertThat(result).bodyJson().extractingPath("$.results[1].projectId").isEqualTo(titan.getId().intValue());
+
+        // Takımın testlerini kullanan proje silinemez.
+        assertThat(mvc.delete().uri("/api/projects/{p}", titan.getId())).hasStatus(HttpStatus.CONFLICT);
+    }
+
+    @Test
     void variablesAreNotPassedBetweenTests() {
         // 1. test accountId çeker; 2. test onu kullanır. Senaryoda geçerdi, takımda geçmemeli.
         long extract = createTest("""
@@ -119,17 +154,48 @@ class TestSuiteControllerTests {
                 {"name": "Hesabı kullan", "method": "GET", "path": "/accounts",
                  "queryParams": [{"name": "id", "value": "{{accountId}}"}]}
                 """);
-        long suiteId = createSuite("Bağımsız", extract, use);
+        // accountId 1. testte çekiliyor ama 2. teste geçmediği için takımın dışarıdan istediği bir değişken.
+        // Takım tek tıkla çalıştığı için bu değişkenlerin varsayılanı olmadan kaydedilemez.
+        MvcTestResult rejected = save("{\"name\": \"Bağımsız\", \"testCaseIds\": [" + extract + ", " + use + "],"
+                + " \"defaultVariables\": {\"region\": \"tr\"}}");
+        assertThat(rejected).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(rejected).bodyJson().extractingPath("$.detail").asString().contains("accountId");
 
-        // Girilen değişken (region) ise her teste ayrı ayrı verilir.
-        MvcTestResult result = run(suiteId, "{\"region\": \"tr\"}");
+        MvcTestResult saved = save("{\"name\": \"Bağımsız\", \"testCaseIds\": [" + extract + ", " + use + "],"
+                + " \"defaultVariables\": {\"region\": \"tr\", \"accountId\": \"ACC-GIRILEN\"}}");
+        assertThat(saved).hasStatus(HttpStatus.CREATED);
+        assertThat(saved).bodyJson().extractingPath("$.inputVariables").asArray().containsExactly("region", "accountId");
+
+        // Varsayılanlar her teste ayrı ayrı verilir; 2. test 1. testin çektiği ACC-1'i değil varsayılanı kullanır.
+        MvcTestResult result = run(idFrom(saved), "{}");
 
         assertThat(result).hasStatusOk();
         assertThat(result).bodyJson().extractingPath("$.results[0].passed").isEqualTo(true);
         assertThat(result).bodyJson().extractingPath("$.results[0].exchange.url").asString().endsWith("/accounts?region=tr");
-        assertThat(result).bodyJson().extractingPath("$.results[1].passed").isEqualTo(false);
-        assertThat(result).bodyJson().extractingPath("$.results[1].exchange").isNull();
-        assertThat(result).bodyJson().extractingPath("$.results[1].error").asString().contains("accountId");
+        assertThat(result).bodyJson().extractingPath("$.results[1].exchange.url").asString().endsWith("/accounts?id=ACC-GIRILEN");
+    }
+
+    @Test
+    void defaultVariablesAreUsedUnlessOverridden() throws Exception {
+        long use = createTest("""
+                {"name": "Bölge hesapları", "method": "GET", "path": "/accounts",
+                 "queryParams": [{"name": "region", "value": "{{region}}"}, {"name": "req", "value": "{{$uuid}}"}]}
+                """);
+        MvcTestResult saved = save("{\"name\": \"Varsayılanlı\", \"testCaseIds\": [" + use + "],"
+                + " \"defaultVariables\": {\"region\": \"tr\"}}");
+        assertThat(saved).hasStatus(HttpStatus.CREATED);
+        // $uuid hazır değişken: istenmez.
+        assertThat(saved).bodyJson().extractingPath("$.inputVariables").asArray().containsExactly("region");
+        long suiteId = idFrom(saved);
+
+        assertThat(run(suiteId, "{}")).bodyJson().extractingPath("$.results[0].exchange.url").asString()
+                .contains("region=tr");
+        assertThat(run(suiteId, "{\"region\": \"de\"}")).bodyJson().extractingPath("$.results[0].exchange.url").asString()
+                .contains("region=de");
+
+        // Sır varsayılan olarak saklanmaz.
+        assertThat(save("{\"name\": \"Sırlı\", \"testCaseIds\": [" + use + "],"
+                + " \"defaultVariables\": {\"apiKey\": \"x\"}}")).hasStatus(HttpStatus.BAD_REQUEST);
     }
 
     @Test
@@ -141,7 +207,7 @@ class TestSuiteControllerTests {
 
         // İlk ve son testin yeri değişiyor: veritabanındaki benzersizlik kuralı işlem sonunda denetlendiği
         // için ara güncellemelerde aynı testin iki satırda görünmesi hata vermemeli (bkz. V7__test_suite.sql).
-        MvcTestResult updated = mvc.put().uri("/api/projects/{p}/test-suites/{id}", payHub.getId(), suiteId)
+        MvcTestResult updated = mvc.put().uri("/api/test-suites/{id}", suiteId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\": \"T1 yeni\", \"testCaseIds\": [" + c + ", " + b + ", " + a + "]}")
                 .exchange();
@@ -150,14 +216,12 @@ class TestSuiteControllerTests {
         assertThat(updated).bodyJson().extractingPath("$.testCases[2].testCaseName").isEqualTo("A");
         assertThat(updated).bodyJson().extractingPath("$.testCases[2].position").isEqualTo(3);
 
-        MvcTestResult list = mvc.get().uri("/api/projects/{p}/test-suites", payHub.getId()).exchange();
+        MvcTestResult list = mvc.get().uri("/api/test-suites").exchange();
         assertThat(list).bodyJson().extractingPath("$[0].name").isEqualTo("T1 yeni");
         assertThat(list).bodyJson().extractingPath("$[0].testCases[0].method").isEqualTo("GET");
 
-        assertThat(mvc.delete().uri("/api/projects/{p}/test-suites/{id}", payHub.getId(), suiteId))
-                .hasStatus(HttpStatus.NO_CONTENT);
-        assertThat(mvc.get().uri("/api/projects/{p}/test-suites/{id}", payHub.getId(), suiteId))
-                .hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(mvc.delete().uri("/api/test-suites/{id}", suiteId)).hasStatus(HttpStatus.NO_CONTENT);
+        assertThat(mvc.get().uri("/api/test-suites/{id}", suiteId)).hasStatus(HttpStatus.NOT_FOUND);
     }
 
     @Test
@@ -170,26 +234,19 @@ class TestSuiteControllerTests {
         assertThat(save("{\"name\": \"Tekrar\", \"testCaseIds\": [" + a + ", " + a + "]}")).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(save("{\"name\": \"T1\", \"testCaseIds\": [" + a + "]}")).hasStatus(HttpStatus.CONFLICT);
         assertThat(save("{\"name\": \"Yok\", \"testCaseIds\": [999999]}")).hasStatus(HttpStatus.NOT_FOUND);
-
-        // Başka projenin testi kullanılamaz.
-        Project titan = projectRepository.save(new Project("Titan", null));
-        assertThat(mvc.post().uri("/api/projects/{p}/test-suites", titan.getId())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\": \"X\", \"testCaseIds\": [" + a + "]}"))
-                .hasStatus(HttpStatus.NOT_FOUND);
     }
 
     @Test
-    void testUsedInSuiteCannotBeDeletedButProjectCan() {
+    void testUsedInSuiteCannotBeDeleted() {
         long a = createTest("A", "/accounts", "200");
         long suiteId = createSuite("T1", a);
 
         assertThat(mvc.delete().uri("/api/projects/{p}/test-cases/{id}", payHub.getId(), a))
                 .hasStatus(HttpStatus.CONFLICT);
 
+        // Takım silinince test de, proje de silinebilir.
+        assertThat(mvc.delete().uri("/api/test-suites/{id}", suiteId)).hasStatus(HttpStatus.NO_CONTENT);
         assertThat(mvc.delete().uri("/api/projects/{p}", payHub.getId())).hasStatus(HttpStatus.NO_CONTENT);
-        assertThat(mvc.get().uri("/api/projects/{p}/test-suites/{id}", payHub.getId(), suiteId))
-                .hasStatus(HttpStatus.NOT_FOUND);
     }
 
     private long createTest(String name, String path, String expectedStatus) {
@@ -200,7 +257,11 @@ class TestSuiteControllerTests {
     }
 
     private long createTest(String json) {
-        MvcTestResult result = mvc.post().uri("/api/projects/{p}/test-cases", payHub.getId())
+        return createTest(payHub, json);
+    }
+
+    private long createTest(Project project, String json) {
+        MvcTestResult result = mvc.post().uri("/api/projects/{p}/test-cases", project.getId())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .exchange();
@@ -209,7 +270,7 @@ class TestSuiteControllerTests {
     }
 
     private MvcTestResult save(String json) {
-        return mvc.post().uri("/api/projects/{p}/test-suites", payHub.getId())
+        return mvc.post().uri("/api/test-suites")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .exchange();
@@ -226,9 +287,10 @@ class TestSuiteControllerTests {
     }
 
     private MvcTestResult run(long suiteId, String variablesJson) {
-        return mvc.post().uri("/api/projects/{p}/test-suites/{id}/run", payHub.getId(), suiteId)
+        return mvc.post().uri("/api/test-suites/{id}/run", suiteId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"environmentId\": " + dev.getId() + ", \"variables\": " + variablesJson + "}")
+                .content("{\"environments\": {\"" + payHub.getId() + "\": " + dev.getId() + "}, \"variables\": "
+                        + variablesJson + "}")
                 .exchange();
     }
 

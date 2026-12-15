@@ -4,7 +4,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,8 +14,6 @@ public interface TestCaseRepository extends JpaRepository<TestCase, Long> {
 
     Optional<TestCase> findByIdAndProjectId(Long id, Long projectId);
 
-    // ...IdIn: "WHERE id IN (...)": birden fazla testi tek sorguda getirir (senaryo adımları için).
-    List<TestCase> findAllByProjectIdAndIdIn(Long projectId, Collection<Long> ids);
 
     // @Query + nativeQuery: metot adından üretilemeyen sorguyu düz SQL olarak yazıyoruz.
     // scenario_step bir entity değil (Scenario'nun @ElementCollection tablosu), bu yüzden SQL ile soruyoruz.

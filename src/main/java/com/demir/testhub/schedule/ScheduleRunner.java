@@ -5,9 +5,11 @@ import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.common.TooManyRequestsException;
 import com.demir.testhub.history.RunTrigger;
+import com.demir.testhub.scenario.ScenarioRunResponse;
+import com.demir.testhub.scenario.ScenarioRunService;
 import com.demir.testhub.suite.SuiteRunResponse;
 import com.demir.testhub.suite.SuiteRunService;
-import com.demir.testhub.testrun.TestRunRequest;
+import com.demir.testhub.testrun.MultiProjectRunRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,7 +22,7 @@ import java.util.Optional;
  * böylece testler 30 saniye beklemeden runDue'yu doğrudan çağırabilir.
  *
  * Zamanlamalar SIRAYLA çalışır: aynı anda çok sayıda takımın hedef servislere yüklenmesini istemiyoruz.
- * Takımlar elle çalıştırmayla aynı yoldan geçer (SuiteRunService): aynı sınırlar (RunLimiter), aynı maskeleme,
+ * Takım ve senaryolar elle çalıştırmayla aynı yoldan geçer (SuiteRunService / ScenarioRunService): aynı sınırlar (RunLimiter), aynı maskeleme,
  * aynı geçmiş kaydı. Tek fark, geçmişte ve denetim kaydında "zamanlanmış" görünmesi.
  *
  * @Transactional değil: her zamanlamanın alınması ve sonucunun yazılması kendi kısa transaction'ında olur.
@@ -32,12 +34,14 @@ public class ScheduleRunner {
 
     private final ScheduleService scheduleService;
     private final SuiteRunService suiteRunService;
+    private final ScenarioRunService scenarioRunService;
     private final ScheduleProperties properties;
 
     public ScheduleRunner(ScheduleService scheduleService, SuiteRunService suiteRunService,
-                          ScheduleProperties properties) {
+                          ScenarioRunService scenarioRunService, ScheduleProperties properties) {
         this.scheduleService = scheduleService;
         this.suiteRunService = suiteRunService;
+        this.scenarioRunService = scenarioRunService;
         this.properties = properties;
     }
 
@@ -66,11 +70,25 @@ public class ScheduleRunner {
     private void execute(ScheduleService.Claim claim) {
         Instant startedAt = Instant.now();
         try {
-            SuiteRunResponse result = suiteRunService.run(claim.projectId(), claim.suiteId(),
-                    new TestRunRequest(claim.environmentId(), claim.variables()), RunTrigger.SCHEDULE);
-            ScheduleStatus status = result.passed() ? ScheduleStatus.PASSED : ScheduleStatus.FAILED;
-            scheduleService.recordOutcome(claim.scheduleId(), startedAt, result.runId(), status, result.stopReason());
-            log.info("Zamanlama çalıştı: '{}' -> {} (çalıştırma #{})", claim.name(), status, result.runId());
+            var request = new MultiProjectRunRequest(claim.environments(), claim.variables());
+            // Takım ya da senaryo: ikisinin de sonucu aynı üç bilgiyi verir (geçti mi, geçmiş kaydı, durma nedeni).
+            boolean passed;
+            Long runId;
+            String stopReason;
+            if (claim.suiteId() != null) {
+                SuiteRunResponse result = suiteRunService.run(claim.suiteId(), request, RunTrigger.SCHEDULE);
+                passed = result.passed();
+                runId = result.runId();
+                stopReason = result.stopReason();
+            } else {
+                ScenarioRunResponse result = scenarioRunService.run(claim.scenarioId(), request, RunTrigger.SCHEDULE);
+                passed = result.passed();
+                runId = result.runId();
+                stopReason = result.stopReason();
+            }
+            ScheduleStatus status = passed ? ScheduleStatus.PASSED : ScheduleStatus.FAILED;
+            scheduleService.recordOutcome(claim.scheduleId(), startedAt, runId, status, stopReason);
+            log.info("Zamanlama çalıştı: '{}' -> {} (çalıştırma #{})", claim.name(), status, runId);
         } catch (RuntimeException e) {
             // Takım hiç çalışamadı. Hata kimseye ekranda gösterilmez; zamanlamanın son durumu olarak saklanır
             // ve log'a yazılır. Bir sonraki çalışma zamanı zaten ilerletildi; zamanlayıcı durmaz.

@@ -1,4 +1,14 @@
-import { FolderKanban, LayoutDashboard, ShieldCheck, X, type LucideIcon } from 'lucide-react'
+import {
+  CalendarClock,
+  FolderKanban,
+  History,
+  LayoutDashboard,
+  Layers,
+  ListOrdered,
+  ShieldCheck,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { NavLink, useLocation } from 'react-router'
 
 // Sol menü. Şablondaki sidebar.hbs'nin React hali.
@@ -8,11 +18,29 @@ import { NavLink, useLocation } from 'react-router'
 // match: öğe hangi adreslerde seçili görünsün (verilmezse NavLink'in kendi kuralı: adres "to" ile başlıyorsa).
 type NavItem = { name: string; icon: LucideIcon; to: string; match?: (pathname: string) => boolean }
 
-const mainNav: NavItem[] = [
-  { name: 'Dashboard', icon: LayoutDashboard, to: '/dashboard' },
-  // "/" her adresin başı olduğu için kendi kuralı var: ana sayfa ve proje detayı (/projects/3).
-  { name: 'Projeler', icon: FolderKanban, to: '/', match: (p) => p === '/' || p.startsWith('/projects/') },
-  { name: 'Denetim kaydı', icon: ShieldCheck, to: '/audit' },
+// Menü, kullanıcının iş akışını sırasıyla izler: önce testleri tanımla, sonra çalıştır, sonra yönet.
+// Her grubun bir başlığı (label) ve öğeleri (items) var; başlıksız ilk grup en üstte tek başına durur.
+type NavGroup = { label?: string; items: NavItem[] }
+
+const navGroups: NavGroup[] = [
+  { items: [{ name: 'Dashboard', icon: LayoutDashboard, to: '/dashboard' }] },
+  {
+    label: 'Test tanımları',
+    items: [
+      // "/" her adresin başı olduğu için kendi kuralı var: ana sayfa ve API detayı (/projects/3).
+      { name: "API'ler", icon: FolderKanban, to: '/', match: (p) => p === '/' || p.startsWith('/projects/') },
+      { name: 'Senaryolar', icon: ListOrdered, to: '/scenarios' },
+      { name: 'Test setleri', icon: Layers, to: '/test-suites' },
+    ],
+  },
+  {
+    label: 'Çalıştırma',
+    items: [
+      { name: 'Zamanlama', icon: CalendarClock, to: '/schedules' },
+      { name: 'Çalıştırma geçmişi', icon: History, to: '/runs' },
+    ],
+  },
+  { label: 'Yönetim', items: [{ name: 'Denetim kaydı', icon: ShieldCheck, to: '/audit' }] },
 ]
 
 type SidebarProps = {
@@ -37,7 +65,16 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
         </div>
 
         <nav className="flex grow flex-col overflow-y-auto px-4 pb-6">
-          <NavList items={mainNav} onNavigate={onClose} />
+          {navGroups.map((group) => (
+            // key: React'in listedeki öğeleri ayırt etmesi için benzersiz bir değer.
+            <div key={group.label ?? 'main'} className={group.label ? 'mt-5' : undefined}>
+              {/* Grup başlığı tıklanmaz; yalnızca altındaki öğelerin ne işe yaradığını söyler. */}
+              {group.label && (
+                <div className="mb-1 px-4 text-xs font-semibold tracking-wide text-muted uppercase">{group.label}</div>
+              )}
+              <NavList items={group.items} onNavigate={onClose} />
+            </div>
+          ))}
         </nav>
       </div>
     </aside>

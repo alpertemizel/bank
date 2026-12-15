@@ -77,6 +77,8 @@ export type ExtractionResult = Extraction & {
 
 export type TestRunResponse = {
   testCaseId: number
+  // Testin projesi. Senaryo/takım adımlarında her adım farklı projeden olabilir; eski kayıtlarda alan yok.
+  projectId?: number | null
   testCaseName: string
   environmentId: number
   environmentName: string

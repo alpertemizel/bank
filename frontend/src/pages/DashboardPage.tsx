@@ -11,7 +11,7 @@ import { percent } from '../components/charts/chartUtils'
 
 const PERIODS = [7, 30, 90] as const
 
-const kindLabels = { TEST: 'Test', SCENARIO: 'Senaryo', SUITE: 'Takım' } as const
+const kindLabels = { TEST: 'Test', SCENARIO: 'Senaryo', SUITE: 'Test seti' } as const
 
 function formatMs(value: number | null): string {
   return value === null ? '—' : `${value.toLocaleString('tr-TR')} ms`
@@ -61,19 +61,19 @@ export default function DashboardPage() {
   return (
     <>
       <h1 className="mb-1 text-2xl font-bold">Dashboard</h1>
-      <p className="mb-5 text-muted">Test, senaryo ve takım çalıştırmalarının özeti.</p>
+      <p className="mb-5 text-muted">Test, senaryo ve test seti çalıştırmalarının özeti.</p>
 
       {/* Filtreler: tek satır, grafiklerin üstünde; aşağıdaki her şeyi kapsar. */}
       <div className="mb-5 flex flex-wrap items-end gap-3">
         <div className="form-field w-full sm:w-56">
-          <label htmlFor="dashboardProject" className="form-label">Proje</label>
+          <label htmlFor="dashboardProject" className="form-label">API</label>
           <select
             id="dashboardProject"
             className="form-select"
             value={projectId ?? ''}
             onChange={(e) => setProjectId(e.target.value === '' ? null : Number(e.target.value))}
           >
-            <option value="">Tüm projeler</option>
+            <option value="">Tüm API'ler</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
@@ -124,7 +124,7 @@ export default function DashboardPage() {
           </div>
 
           <div className="mt-6 grid gap-6 xl:grid-cols-2">
-            <Card title="Günlük çalıştırmalar" subtitle="Test, senaryo ve takım çalıştırmaları">
+            <Card title="Günlük çalıştırmalar" subtitle="Test, senaryo ve test seti çalıştırmaları">
               <DailyRunsChart daily={data.daily} />
             </Card>
             <Card title="Yanıt süreleri" subtitle="Hedef API'lerin test isteklerine yanıt süresi, milisaniye (ms)">
@@ -133,7 +133,7 @@ export default function DashboardPage() {
           </div>
 
           <div className="mt-6 grid gap-6 xl:grid-cols-2">
-            <Card title="Uygulama sağlığı" subtitle="Proje başına dönemdeki başarı oranı">
+            <Card title="Uygulama sağlığı" subtitle="API başına dönemdeki başarı oranı">
               <ProjectHealthList projects={data.projects} />
             </Card>
             <Card title="Son çalıştırmalar">
@@ -208,7 +208,7 @@ function FailingTests({ data }: { data: Dashboard }) {
         <thead>
           <tr>
             <th scope="col" className="ps-0">Test</th>
-            {data.projectId === null && <th scope="col">Proje</th>}
+            {data.projectId === null && <th scope="col">API</th>}
             <th scope="col">Ortam</th>
             <th scope="col">Son çalıştırma</th>
           </tr>
@@ -246,7 +246,7 @@ function health(project: ProjectHealth): { color: string; label: string; icon: R
 
 // "Ölçer listesi": her satırda ad, başarı oranı çubuğu ve sayı; çubuklar hizalı.
 function ProjectHealthList({ projects }: { projects: ProjectHealth[] }) {
-  if (projects.length === 0) return <p className="mb-0 text-muted">Henüz proje yok.</p>
+  if (projects.length === 0) return <p className="mb-0 text-muted">Henüz API yok.</p>
   return (
     <ul className="flex list-none flex-col gap-3 ps-0">
       {projects.map((p) => {
@@ -291,7 +291,7 @@ function RecentRuns({ data }: { data: Dashboard }) {
             <span className="ms-2 text-sm text-muted">
               {kindLabels[r.kind]}
               {r.kind !== 'TEST' && ` · ${r.passedCount}/${r.totalCount}`}
-              {data.projectId === null && ` · ${r.projectName}`} · {r.environmentName}
+              {data.projectId === null && r.projectName && ` · ${r.projectName}`} · {r.environmentName}
             </span>
           </span>
           <span className="whitespace-nowrap text-sm text-muted">{dateTime(r.startedAt)}</span>

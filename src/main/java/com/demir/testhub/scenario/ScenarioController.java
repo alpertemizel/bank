@@ -1,6 +1,6 @@
 package com.demir.testhub.scenario;
 
-import com.demir.testhub.testrun.TestRunRequest;
+import com.demir.testhub.testrun.MultiProjectRunRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -17,11 +17,11 @@ import java.net.URI;
 import java.util.List;
 
 /**
- * Senaryolar projenin alt kaynağı: /api/projects/{projectId}/scenarios
- * Çalıştırma: POST .../scenarios/{id}/run
+ * Senaryolar projelerden bağımsız (V14): /api/scenarios
+ * Çalıştırma: POST /api/scenarios/{id}/run
  */
 @RestController
-@RequestMapping("/api/projects/{projectId}/scenarios")
+@RequestMapping("/api/scenarios")
 public class ScenarioController {
 
     private final ScenarioService scenarioService;
@@ -33,19 +33,18 @@ public class ScenarioController {
     }
 
     @GetMapping
-    public List<ScenarioResponse> list(@PathVariable Long projectId) {
-        return scenarioService.findAll(projectId);
+    public List<ScenarioResponse> list() {
+        return scenarioService.findAll();
     }
 
     @GetMapping("/{id}")
-    public ScenarioResponse get(@PathVariable Long projectId, @PathVariable Long id) {
-        return scenarioService.findById(projectId, id);
+    public ScenarioResponse get(@PathVariable Long id) {
+        return scenarioService.findById(id);
     }
 
     @PostMapping
-    public ResponseEntity<ScenarioResponse> create(@PathVariable Long projectId,
-                                                   @Valid @RequestBody ScenarioRequest request) {
-        ScenarioResponse created = scenarioService.create(projectId, request);
+    public ResponseEntity<ScenarioResponse> create(@Valid @RequestBody ScenarioRequest request) {
+        ScenarioResponse created = scenarioService.create(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(created.id())
@@ -54,24 +53,23 @@ public class ScenarioController {
     }
 
     @PutMapping("/{id}")
-    public ScenarioResponse update(@PathVariable Long projectId, @PathVariable Long id,
-                                   @Valid @RequestBody ScenarioRequest request) {
-        return scenarioService.update(projectId, id, request);
+    public ScenarioResponse update(@PathVariable Long id, @Valid @RequestBody ScenarioRequest request) {
+        return scenarioService.update(id, request);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Long projectId, @PathVariable Long id) {
-        scenarioService.delete(projectId, id);
+    public ResponseEntity<Void> delete(@PathVariable Long id) {
+        scenarioService.delete(id);
         return ResponseEntity.noContent().build();
     }
 
     /**
-     * Senaryoyu seçilen ortamda çalıştırır. Test çalıştırmadaki gibi: senaryo kalsa da 200 döner,
-     * sonuç gövdedeki "passed" alanındadır. İstek gövdesi tek testle aynı: {"environmentId": 3, "variables": {...}}
+     * Senaryoyu çalıştırır; her proje için seçilen ortamı kullanır. Senaryo kalsa da 200 döner,
+     * sonuç gövdedeki "passed" alanındadır.
+     * İstek: {"environments": {"3": 7, "5": 12}, "variables": {...}}
      */
     @PostMapping("/{id}/run")
-    public ScenarioRunResponse run(@PathVariable Long projectId, @PathVariable Long id,
-                                   @Valid @RequestBody TestRunRequest request) {
-        return scenarioRunService.run(projectId, id, request);
+    public ScenarioRunResponse run(@PathVariable Long id, @Valid @RequestBody MultiProjectRunRequest request) {
+        return scenarioRunService.run(id, request);
     }
 }

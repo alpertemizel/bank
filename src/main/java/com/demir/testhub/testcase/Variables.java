@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
@@ -37,7 +38,17 @@ public final class Variables {
     // Değeri yalnızca bir değişkenden oluşan başlık: "{{token}}" veya "Bearer {{token}}".
     private static final Pattern PLACEHOLDER_ONLY = Pattern.compile("^\\s*([A-Za-z]+\\s+)?" + PLACEHOLDER.pattern() + "\\s*$");
 
+    // Adı bunlardan birini içeren değişkenler sır sayılır: değeri ekranda gösterilmez, metinde maskelenir,
+    // düz metin saklanan yerlere (senaryo varsayılanları) yazılmaz.
+    private static final Pattern SECRET_NAME =
+            Pattern.compile("(?i)(token|password|passwd|secret|api_?key|credential|cvv)");
+
     private Variables() {
+    }
+
+    /** Değişken adı sır gibi mi? Ör. accessToken, dbPassword, apiKey. */
+    public static boolean isSecretName(String name) {
+        return SECRET_NAME.matcher(name).find();
     }
 
     /**
@@ -56,6 +67,26 @@ public final class Variables {
                 throw new BadRequestException("Değişken değeri en fazla 10.000 karakter olabilir: " + name);
             }
         });
+    }
+
+    /**
+     * Senaryo/takım varsayılan değişkenlerini denetler. Bunlar düz metin saklanır: ad kuralına uymalı ve sır
+     * olmamalı. Sır gereken değişken (ör. accessToken) ya bir testte yanıttan çekilmeli ya da her çalıştırmada
+     * elle girilmeli.
+     *
+     * @return adlara göre sıralı kopya (TreeMap): ekranda ve denetim kaydında hep aynı sırada görünsün
+     */
+    public static Map<String, String> checkDefaults(Map<String, String> defaults) {
+        checkInput(defaults);
+        Map<String, String> result = new TreeMap<>();
+        defaults.forEach((name, value) -> {
+            if (isSecretName(name)) {
+                throw new BadRequestException("Sır içeren değişken varsayılan olarak kaydedilemez: " + name
+                        + ". Bir testte yanıttan çekin ya da çalıştırırken girin.");
+            }
+            result.put(name, value);
+        });
+        return result;
     }
 
     /** Metindeki tüm {{...}} yerlerini doldurur. Tanımsız olanlar "missing" kümesine eklenir, metinde aynen kalır. */

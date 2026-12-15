@@ -4,6 +4,7 @@ import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
 import com.demir.testhub.audit.Changes;
+import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.outbound.UrlGuard;
@@ -12,8 +13,12 @@ import com.demir.testhub.project.ProjectRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Ortam iş kuralları:
@@ -55,10 +60,10 @@ public class EnvironmentService {
 
     public EnvironmentResponse create(Long projectId, EnvironmentRequest request) {
         Project project = projectRepository.findById(projectId)
-                .orElseThrow(() -> new NotFoundException("Proje bulunamadı: " + projectId));
+                .orElseThrow(() -> new NotFoundException("API bulunamadı: " + projectId));
         String name = normalizeName(request.name());
         if (environmentRepository.existsByProjectIdAndName(projectId, name)) {
-            throw new ConflictException("Bu projede bu isimde bir ortam zaten var: " + name);
+            throw new ConflictException("Bu API'de bu isimde bir ortam zaten var: " + name);
         }
         Environment saved = environmentRepository.save(
                 new Environment(project, name, normalizeBaseUrl(request.baseUrl())));
@@ -71,7 +76,7 @@ public class EnvironmentService {
         Environment environment = getEnvironment(projectId, id);
         String name = normalizeName(request.name());
         if (environmentRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
-            throw new ConflictException("Bu projede bu isimde bir ortam zaten var: " + name);
+            throw new ConflictException("Bu API'de bu isimde bir ortam zaten var: " + name);
         }
         String baseUrl = normalizeBaseUrl(request.baseUrl());
         // Adres değişikliği güvenlik açısından önemli (istekler artık başka yere gidiyor); eski ve yeni değer kayda geçer.
@@ -96,7 +101,7 @@ public class EnvironmentService {
 
     private void ensureProjectExists(Long projectId) {
         if (!projectRepository.existsById(projectId)) {
-            throw new NotFoundException("Proje bulunamadı: " + projectId);
+            throw new NotFoundException("API bulunamadı: " + projectId);
         }
     }
 
@@ -105,6 +110,52 @@ public class EnvironmentService {
      * public: aynı paketteki EnvironmentCredentialService de kullanıyor. Entity döndüğü için
      * controller'lar çağırmaz; yalnızca servisler arasında kullanılır.
      */
+    /**
+     * Çok projeli çalıştırma için seçilen ortamları doğrular ve getirir.
+     *
+     * @param projectIds çalıştırılacak testlerin projeleri, ilk geçtikleri sırayla
+     * @param selection  proje → ortam seçimi (istekten ya da zamanlamadan)
+     * @return projectIds sırasıyla, her proje için seçilen ortam
+     * @throws BadRequestException bir proje için ortam seçilmemişse
+     * @throws NotFoundException   proje yoksa ya da seçilen ortam o projenin değilse
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, ProjectEnvironment> resolveSelection(Collection<Long> projectIds, Map<Long, Long> selection) {
+        Map<Long, ProjectEnvironment> result = new LinkedHashMap<>();
+        for (Long projectId : projectIds) {
+            Project project = projectRepository.findById(projectId)
+                    .orElseThrow(() -> new NotFoundException("API bulunamadı: " + projectId));
+            Long environmentId = selection.get(projectId);
+            if (environmentId == null) {
+                throw new BadRequestException("'" + project.getName() + "' API'si için ortam seçilmeli");
+            }
+            Environment environment = environmentRepository.findByIdAndProjectId(environmentId, projectId)
+                    .orElseThrow(() -> new NotFoundException("'" + project.getName()
+                            + "' API'sinde ortam bulunamadı: " + environmentId));
+            result.put(projectId, new ProjectEnvironment(projectId, project.getName(), environment));
+        }
+        return result;
+    }
+
+    /**
+     * Kayıtlı bir "proje → ortam" seçimini ekranda gösterilecek hale getirir (adlarıyla). Doğrulama yapmaz;
+     * silinmiş bir proje ya da ortam listede yer almaz.
+     */
+    @Transactional(readOnly = true)
+    public List<EnvironmentChoice> describe(Map<Long, Long> selection) {
+        Map<Long, Environment> environments = new LinkedHashMap<>();
+        environmentRepository.findAllById(selection.values()).forEach(e -> environments.put(e.getId(), e));
+        return selection.entrySet().stream()
+                .filter(entry -> environments.containsKey(entry.getValue()))
+                .map(entry -> {
+                    Environment environment = environments.get(entry.getValue());
+                    return new EnvironmentChoice(entry.getKey(), environment.getProject().getName(),
+                            environment.getId(), environment.getName());
+                })
+                .sorted(Comparator.comparing(EnvironmentChoice::projectName))
+                .toList();
+    }
+
     public Environment getEnvironment(Long projectId, Long id) {
         ensureProjectExists(projectId);
         return environmentRepository.findByIdAndProjectId(id, projectId)

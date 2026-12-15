@@ -5,6 +5,8 @@ import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentRepository;
 import com.demir.testhub.project.Project;
 import com.demir.testhub.project.ProjectRepository;
+import com.demir.testhub.scenario.ScenarioRepository;
+import com.demir.testhub.suite.TestSuiteRepository;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -46,17 +48,22 @@ class RunHistoryControllerTests {
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
     private final RunRecordRepository runRecordRepository;
+    private final ScenarioRepository scenarioRepository;
+    private final TestSuiteRepository testSuiteRepository;
 
     private Project payHub;
     private Environment dev;
 
     @Autowired
     RunHistoryControllerTests(MockMvcTester mvc, ProjectRepository projectRepository,
-                              EnvironmentRepository environmentRepository, RunRecordRepository runRecordRepository) {
+                              EnvironmentRepository environmentRepository, RunRecordRepository runRecordRepository,
+                              ScenarioRepository scenarioRepository, TestSuiteRepository testSuiteRepository) {
         this.mvc = mvc;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.runRecordRepository = runRecordRepository;
+        this.scenarioRepository = scenarioRepository;
+        this.testSuiteRepository = testSuiteRepository;
     }
 
     @BeforeAll
@@ -86,6 +93,10 @@ class RunHistoryControllerTests {
 
     @BeforeEach
     void setUp() {
+        // Senaryo, takım ve çok projeli çalıştırma kayıtları projeyle birlikte silinmez (V14).
+        scenarioRepository.deleteAll();
+        testSuiteRepository.deleteAll();
+        runRecordRepository.deleteAll();
         projectRepository.deleteAll();
         payHub = projectRepository.save(new Project("PayHub", null));
         dev = environmentRepository.save(new Environment(payHub, "DEV", "http://127.0.0.1:" + server.getAddress().getPort()));
@@ -97,11 +108,11 @@ class RunHistoryControllerTests {
         long broken = createTest("Bozuk", "/broken");
         runTest(ok);
         long scenarioId = create("scenarios", "Akış", ok, broken);
-        assertThat(post("/api/projects/{p}/scenarios/{id}/run", scenarioId)).hasStatusOk();
+        assertThat(runAll("/api/scenarios/{id}/run", scenarioId)).hasStatusOk();
         long suiteId = create("test-suites", "Regresyon", ok, broken);
-        assertThat(post("/api/projects/{p}/test-suites/{id}/run", suiteId)).hasStatusOk();
+        assertThat(runAll("/api/test-suites/{id}/run", suiteId)).hasStatusOk();
 
-        MvcTestResult list = mvc.get().uri("/api/projects/{p}/runs", payHub.getId()).exchange();
+        MvcTestResult list = mvc.get().uri("/api/runs?projectId={p}", payHub.getId()).exchange();
 
         assertThat(list).hasStatusOk();
         assertThat(list).bodyJson().extractingPath("$.totalElements").isEqualTo(3);
@@ -116,11 +127,12 @@ class RunHistoryControllerTests {
         assertThat(list).bodyJson().extractingPath("$.items[2].kind").isEqualTo("TEST");
         assertThat(list).bodyJson().extractingPath("$.items[2].passed").isEqualTo(true);
         assertThat(list).bodyJson().extractingPath("$.items[2].targetId").isEqualTo((int) ok);
+        assertThat(list).bodyJson().extractingPath("$.items[0].projectIds[0]").isEqualTo(payHub.getId().intValue());
 
         // Ayrıntı: sonuç, çalıştırma anında dönen JSON'la aynı yapıda (JSON nesnesi, metin değil).
         long suiteRunId = runRecordRepository.findAll().stream()
                 .filter(r -> r.getKind() == RunKind.SUITE).findFirst().orElseThrow().getId();
-        MvcTestResult detail = mvc.get().uri("/api/projects/{p}/runs/{id}", payHub.getId(), suiteRunId).exchange();
+        MvcTestResult detail = mvc.get().uri("/api/runs/{id}", suiteRunId).exchange();
         assertThat(detail).hasStatusOk();
         assertThat(detail).bodyJson().extractingPath("$.summary.kind").isEqualTo("SUITE");
         assertThat(detail).bodyJson().extractingPath("$.result.suiteName").isEqualTo("Regresyon");
@@ -136,39 +148,40 @@ class RunHistoryControllerTests {
         runTest(a);
         runTest(b);
 
-        MvcTestResult onlyA = mvc.get().uri("/api/projects/{p}/runs?kind=TEST&targetId={t}&size=2", payHub.getId(), a)
+        MvcTestResult onlyA = mvc.get().uri("/api/runs?kind=TEST&targetId={t}&size=2", a)
                 .exchange();
         assertThat(onlyA).bodyJson().extractingPath("$.totalElements").isEqualTo(3);
         assertThat(onlyA).bodyJson().extractingPath("$.totalPages").isEqualTo(2);
         assertThat(onlyA).bodyJson().extractingPath("$.items.length()").isEqualTo(2);
 
         MvcTestResult secondPage = mvc.get()
-                .uri("/api/projects/{p}/runs?kind=TEST&targetId={t}&size=2&page=1", payHub.getId(), a).exchange();
+                .uri("/api/runs?kind=TEST&targetId={t}&size=2&page=1", a).exchange();
         assertThat(secondPage).bodyJson().extractingPath("$.items.length()").isEqualTo(1);
 
-        MvcTestResult suites = mvc.get().uri("/api/projects/{p}/runs?kind=SUITE", payHub.getId()).exchange();
+        MvcTestResult suites = mvc.get().uri("/api/runs?kind=SUITE").exchange();
         assertThat(suites).bodyJson().extractingPath("$.totalElements").isEqualTo(0);
     }
 
     @Test
     void invalidQueriesAreRejected() {
-        assertThat(mvc.get().uri("/api/projects/{p}/runs?targetId=1", payHub.getId()))
-                .hasStatus(HttpStatus.BAD_REQUEST);
-        assertThat(mvc.get().uri("/api/projects/{p}/runs?kind=FOO", payHub.getId()))
-                .hasStatus(HttpStatus.BAD_REQUEST);
-        assertThat(mvc.get().uri("/api/projects/{p}/runs?size=500", payHub.getId()))
-                .hasStatus(HttpStatus.BAD_REQUEST);
-        assertThat(mvc.get().uri("/api/projects/{p}/runs", 999999)).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(mvc.get().uri("/api/runs?targetId=1")).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(mvc.get().uri("/api/runs?kind=FOO")).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(mvc.get().uri("/api/runs?size=500")).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(mvc.get().uri("/api/runs?projectId=999999")).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(mvc.get().uri("/api/runs/999999")).hasStatus(HttpStatus.NOT_FOUND);
     }
 
     @Test
-    void runOfAnotherProjectIsNotVisible() {
+    void projectFilterShowsOnlyRunsThatTouchedTheProject() {
         runTest(createTest("A", "/accounts"));
-        long runId = runRecordRepository.findAll().getFirst().getId();
         Project titan = projectRepository.save(new Project("Titan", null));
 
-        assertThat(mvc.get().uri("/api/projects/{p}/runs/{id}", titan.getId(), runId))
-                .hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(mvc.get().uri("/api/runs?projectId={p}", titan.getId()))
+                .bodyJson().extractingPath("$.totalElements").isEqualTo(0);
+        assertThat(mvc.get().uri("/api/runs?projectId={p}", payHub.getId()))
+                .bodyJson().extractingPath("$.totalElements").isEqualTo(1);
+        // Filtre yoksa tüm projelerin çalıştırmaları.
+        assertThat(mvc.get().uri("/api/runs")).bodyJson().extractingPath("$.totalElements").isEqualTo(1);
     }
 
     @Test
@@ -181,7 +194,7 @@ class RunHistoryControllerTests {
         assertThat(mvc.delete().uri("/api/projects/{p}/environments/{id}", payHub.getId(), dev.getId()))
                 .hasStatus(HttpStatus.NO_CONTENT);
 
-        MvcTestResult list = mvc.get().uri("/api/projects/{p}/runs", payHub.getId()).exchange();
+        MvcTestResult list = mvc.get().uri("/api/runs?projectId={p}", payHub.getId()).exchange();
         assertThat(list).bodyJson().extractingPath("$.items[0].targetName").isEqualTo("Silinecek");
         assertThat(list).bodyJson().extractingPath("$.items[0].environmentName").isEqualTo("DEV");
         assertThat(list).bodyJson().extractingPath("$.items[0].environmentId").isNull();
@@ -223,7 +236,7 @@ class RunHistoryControllerTests {
         for (long id : testCaseIds) {
             ids.append(ids.isEmpty() ? "" : ",").append(id);
         }
-        MvcTestResult result = mvc.post().uri("/api/projects/{p}/" + resource, payHub.getId())
+        MvcTestResult result = mvc.post().uri("/api/" + resource)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\": \"" + name + "\", \"testCaseIds\": [" + ids + "]}")
                 .exchange();
@@ -241,6 +254,14 @@ class RunHistoryControllerTests {
         return mvc.post().uri(uri, payHub.getId(), id)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"environmentId\": " + dev.getId() + "}")
+                .exchange();
+    }
+
+    /** Senaryo ve takım: proje başına ortam haritası ister. */
+    private MvcTestResult runAll(String uri, long id) {
+        return mvc.post().uri(uri, id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"environments\": {\"" + payHub.getId() + "\": " + dev.getId() + "}}")
                 .exchange();
     }
 

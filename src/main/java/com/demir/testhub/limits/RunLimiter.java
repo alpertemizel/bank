@@ -7,7 +7,9 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -23,6 +25,9 @@ import java.util.Map;
  *
  * Sınır doluysa BEKLEMEYİZ, hemen 429 döneriz: kuyrukta bekleyen istekler de thread tutar ve kullanıcı
  * ekranda nedenini bilmeden dönen bir çark görür. "Şu an dolu, biraz sonra tekrar dene" daha açık.
+ *
+ * Çok projeli senaryo/takım (V14) dokunduğu HER projede bir yer kaplar: PayHub'ın sınırı doluysa, PayHub'a
+ * istek atacak bir senaryo da beklemeden reddedilir. Platform sınırından ise tek yer düşer.
  *
  * synchronized: aynı anda yalnızca bir thread bu metotlara girebilir. Sayaçları iki thread aynı anda
  * okuyup artırırsa ikisi de "yer var" sanabilirdi (race condition); kilit bunu önler. İşlem sadece
@@ -42,13 +47,21 @@ public class RunLimiter {
     }
 
     /** Yer varsa bir izin (permit) verir; yoksa 429 (TooManyRequestsException). */
-    public synchronized Permit acquire(Long projectId) {
-        int inProject = runningPerProject.getOrDefault(projectId, 0);
-        if (inProject >= properties.maxConcurrentRunsPerProject()) {
-            log.warn("Çalıştırma reddedildi: proje={} sınırı dolu ({})", projectId, inProject);
-            throw new TooManyRequestsException("Bu projede aynı anda en fazla "
-                    + properties.maxConcurrentRunsPerProject()
-                    + " çalıştırma olabilir. Süren çalıştırmalar bitince tekrar deneyin.");
+    public Permit acquire(Long projectId) {
+        return acquire(List.of(projectId));
+    }
+
+    /** Çok projeli çalıştırma: her projede ve platformda yer varsa izin verir, yoksa hiçbirinden yer almaz. */
+    public synchronized Permit acquire(Collection<Long> projectIds) {
+        // Önce hepsine bak, sonra say: bir projede yer yoksa diğerlerinin sayacı da değişmemeli.
+        for (Long projectId : projectIds) {
+            int inProject = runningPerProject.getOrDefault(projectId, 0);
+            if (inProject >= properties.maxConcurrentRunsPerProject()) {
+                log.warn("Çalıştırma reddedildi: proje={} sınırı dolu ({})", projectId, inProject);
+                throw new TooManyRequestsException("Bu API'de aynı anda en fazla "
+                        + properties.maxConcurrentRunsPerProject()
+                        + " çalıştırma olabilir. Süren çalıştırmalar bitince tekrar deneyin.");
+            }
         }
         if (running >= properties.maxConcurrentRuns()) {
             log.warn("Çalıştırma reddedildi: platform sınırı dolu ({})", running);
@@ -56,14 +69,16 @@ public class RunLimiter {
                     + properties.maxConcurrentRuns() + " çalıştırma). Biraz sonra tekrar deneyin.");
         }
         running++;
-        runningPerProject.put(projectId, inProject + 1);
-        return new Permit(projectId);
+        List<Long> held = List.copyOf(projectIds);
+        held.forEach(projectId -> runningPerProject.merge(projectId, 1, Integer::sum));
+        return new Permit(held);
     }
 
-    private synchronized void release(Long projectId) {
+    private synchronized void release(List<Long> projectIds) {
         running--;
         // merge: değer 1 ise null'a (yani kaydın silinmesine) çevirir; boş projeler haritada birikmez.
-        runningPerProject.merge(projectId, -1, (current, delta) -> current + delta == 0 ? null : current + delta);
+        projectIds.forEach(projectId -> runningPerProject.merge(projectId, -1,
+                (current, delta) -> current + delta == 0 ? null : current + delta));
     }
 
     /** Senaryo/takım için süre sınırını şimdiden başlatır. */
@@ -74,18 +89,18 @@ public class RunLimiter {
     /** Alınan bir yer. close() ile (try-with-resources'ta kendiliğinden) bırakılır; ikinci close() bir şey yapmaz. */
     public final class Permit implements AutoCloseable {
 
-        private final Long projectId;
+        private final List<Long> projectIds;
         private boolean closed;
 
-        private Permit(Long projectId) {
-            this.projectId = projectId;
+        private Permit(List<Long> projectIds) {
+            this.projectIds = projectIds;
         }
 
         @Override
         public void close() {
             if (!closed) {
                 closed = true;
-                release(projectId);
+                release(projectIds);
             }
         }
     }

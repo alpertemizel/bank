@@ -16,15 +16,14 @@ import java.net.URI;
 import java.util.List;
 
 /**
- * Zamanlamalar projenin alt kaynağı: /api/projects/{projectId}/schedules
- * Cron önizlemesi projeden bağımsız: GET /api/schedules/preview?cron=0 0 2 * * *&timeZone=Europe/Istanbul
- *
- * Yollar farklı köklerde olduğu için sınıfta ortak @RequestMapping yok; her metot tam yolunu yazar.
+ * Zamanlamalar projelerden bağımsız (V14): /api/schedules
+ * Cron önizlemesi: GET /api/schedules/preview?cron=0 0 2 * * *&timeZone=Europe/Istanbul
+ * ("preview" sabit bir yol; Spring onu "/{id}" kalıbından önce eşleştirir.)
  */
 @RestController
 public class ScheduleController {
 
-    private static final String BASE = "/api/projects/{projectId}/schedules";
+    private static final String BASE = "/api/schedules";
 
     private final ScheduleService scheduleService;
 
@@ -33,19 +32,18 @@ public class ScheduleController {
     }
 
     @GetMapping(BASE)
-    public List<ScheduleResponse> list(@PathVariable Long projectId) {
-        return scheduleService.findAll(projectId);
+    public List<ScheduleResponse> list() {
+        return scheduleService.findAll();
     }
 
     @GetMapping(BASE + "/{id}")
-    public ScheduleResponse get(@PathVariable Long projectId, @PathVariable Long id) {
-        return scheduleService.findById(projectId, id);
+    public ScheduleResponse get(@PathVariable Long id) {
+        return scheduleService.findById(id);
     }
 
     @PostMapping(BASE)
-    public ResponseEntity<ScheduleResponse> create(@PathVariable Long projectId,
-                                                   @Valid @RequestBody ScheduleRequest request) {
-        ScheduleResponse created = scheduleService.create(projectId, request);
+    public ResponseEntity<ScheduleResponse> create(@Valid @RequestBody ScheduleRequest request) {
+        ScheduleResponse created = scheduleService.create(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(created.id())
@@ -54,18 +52,18 @@ public class ScheduleController {
     }
 
     @PutMapping(BASE + "/{id}")
-    public ScheduleResponse update(@PathVariable Long projectId, @PathVariable Long id,
+    public ScheduleResponse update(@PathVariable Long id,
                                    @Valid @RequestBody ScheduleRequest request) {
-        return scheduleService.update(projectId, id, request);
+        return scheduleService.update(id, request);
     }
 
     @DeleteMapping(BASE + "/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Long projectId, @PathVariable Long id) {
-        scheduleService.delete(projectId, id);
+    public ResponseEntity<Void> delete(@PathVariable Long id) {
+        scheduleService.delete(id);
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping("/api/schedules/preview")
+    @GetMapping(BASE + "/preview")
     public CronPreviewResponse preview(@RequestParam String cron, @RequestParam(required = false) String timeZone) {
         return scheduleService.preview(cron, timeZone);
     }

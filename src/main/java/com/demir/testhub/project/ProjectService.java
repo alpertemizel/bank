@@ -48,7 +48,7 @@ public class ProjectService {
     public ProjectResponse create(ProjectRequest request) {
         String name = request.name().trim();
         if (projectRepository.existsByName(name)) {
-            throw new ConflictException("Bu isimde bir proje zaten var: " + name);
+            throw new ConflictException("Bu isimde bir API zaten var: " + name);
         }
         Project saved = projectRepository.save(new Project(name, request.description()));
         auditService.record(saved.getId(), AuditAction.CREATE, AuditTargetType.PROJECT, saved.getId(), name, null);
@@ -59,7 +59,7 @@ public class ProjectService {
         Project project = getProject(id);
         String name = request.name().trim();
         if (projectRepository.existsByNameAndIdNot(name, id)) {
-            throw new ConflictException("Bu isimde bir proje zaten var: " + name);
+            throw new ConflictException("Bu isimde bir API zaten var: " + name);
         }
         // Değişiklik özeti, alanlar değişmeden ÖNCE hazırlanır (eski değerler lazım).
         String changes = new Changes()
@@ -76,6 +76,16 @@ public class ProjectService {
 
     public void delete(Long id) {
         Project project = getProject(id);
+        // Senaryo, takım ve zamanlamalar projelerden bağımsız (V14) ve başka projelerin testlerini de içerebilir.
+        // Proje silinseydi veritabanı bu projenin testlerini adımlardan sessizce çıkarırdı (CASCADE);
+        // senaryo kullanıcı fark etmeden bozulurdu. Bu yüzden önce kullanıcıdan ayırmasını istiyoruz.
+        if (projectRepository.hasTestsInScenarioOrSuite(id)) {
+            throw new ConflictException("Bu API'nin testleri bir senaryoda ya da test setinde kullanılıyor. "
+                    + "Önce onlardan çıkarın.");
+        }
+        if (projectRepository.hasEnvironmentsInSchedule(id)) {
+            throw new ConflictException("Bu API'nin bir ortamı bir zamanlamada kullanılıyor. Önce zamanlamayı silin.");
+        }
         // V1__init.sql'deki ON DELETE CASCADE sayesinde projenin ortamları da silinir.
         projectRepository.delete(project);
         // Kayıt projeyle birlikte silinmez (audit_event'te yabancı anahtar yok).
@@ -85,6 +95,6 @@ public class ProjectService {
     /** Ortak yardımcı: projeyi bul, yoksa 404'e dönüşecek exception fırlat. */
     private Project getProject(Long id) {
         return projectRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Proje bulunamadı: " + id));
+                .orElseThrow(() -> new NotFoundException("API bulunamadı: " + id));
     }
 }

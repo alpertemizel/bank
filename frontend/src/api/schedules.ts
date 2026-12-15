@@ -1,16 +1,20 @@
-// Backend'deki /api/projects/{projectId}/schedules (zamanlanmış çalıştırma) uç noktalarıyla konuşan fonksiyonlar.
+// Backend'deki /api/schedules (zamanlanmış çalıştırma) uç noktalarıyla konuşan fonksiyonlar.
 import { request } from './client'
+import type { EnvironmentChoice } from './environments'
+import type { EnvironmentMap } from './scenarios'
 
 export type ScheduleStatus = 'PASSED' | 'FAILED' | 'ERROR'
 
 export type Schedule = {
   id: number
-  projectId: number
   name: string
-  suiteId: number
-  suiteName: string
-  environmentId: number
-  environmentName: string
+  // Takım ya da senaryo: ikisinden yalnızca biri dolu, diğeri null.
+  suiteId: number | null
+  suiteName: string | null
+  scenarioId: number | null
+  scenarioName: string | null
+  // Takımdaki her proje hangi ortamda çalışacak.
+  environments: EnvironmentChoice[]
   // Spring cron biçimi, 6 alan: saniye dakika saat gün ay haftanın-günü
   cron: string
   timeZone: string
@@ -29,8 +33,10 @@ export type Schedule = {
 
 export type ScheduleRequest = {
   name: string
-  suiteId: number
-  environmentId: number
+  // Tam olarak biri dolu olmalı (değilse backend 400 verir).
+  suiteId: number | null
+  scenarioId: number | null
+  environments: EnvironmentMap
   cron: string
   timeZone: string
   variables: Record<string, string>
@@ -43,24 +49,22 @@ export type CronPreview = {
   nextRuns: string[]
 }
 
-function basePath(projectId: number): string {
-  return `/api/projects/${projectId}/schedules`
+const BASE = '/api/schedules'
+
+export function listSchedules(): Promise<Schedule[]> {
+  return request<Schedule[]>(BASE)
 }
 
-export function listSchedules(projectId: number): Promise<Schedule[]> {
-  return request<Schedule[]>(basePath(projectId))
+export function createSchedule(body: ScheduleRequest): Promise<Schedule> {
+  return request<Schedule>(BASE, { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function createSchedule(projectId: number, body: ScheduleRequest): Promise<Schedule> {
-  return request<Schedule>(basePath(projectId), { method: 'POST', body: JSON.stringify(body) })
+export function updateSchedule(id: number, body: ScheduleRequest): Promise<Schedule> {
+  return request<Schedule>(`${BASE}/${id}`, { method: 'PUT', body: JSON.stringify(body) })
 }
 
-export function updateSchedule(projectId: number, id: number, body: ScheduleRequest): Promise<Schedule> {
-  return request<Schedule>(`${basePath(projectId)}/${id}`, { method: 'PUT', body: JSON.stringify(body) })
-}
-
-export function deleteSchedule(projectId: number, id: number): Promise<void> {
-  return request<void>(`${basePath(projectId)}/${id}`, { method: 'DELETE' })
+export function deleteSchedule(id: number): Promise<void> {
+  return request<void>(`${BASE}/${id}`, { method: 'DELETE' })
 }
 
 // Cron ifadesini kaydetmeden denetler ve sonraki çalışma zamanlarını döner. Geçersizse ApiError (400).

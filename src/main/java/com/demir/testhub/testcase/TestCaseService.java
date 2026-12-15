@@ -59,12 +59,13 @@ public class TestCaseService {
     }
 
     /**
-     * Verilen id'lerdeki testleri "id → test" eşlemesi olarak döner (senaryo adımları için).
-     * Başka projenin ya da var olmayan id'ler sonuçta yer almaz; bunu kontrol etmek çağıranın işi.
+     * Verilen id'lerdeki testleri "id → test" eşlemesi olarak döner (senaryo ve takım adımları için).
+     * Testler farklı projelerden olabilir (V14). Var olmayan id'ler sonuçta yer almaz; bunu kontrol etmek
+     * çağıranın işi.
      */
     @Transactional(readOnly = true)
-    public Map<Long, TestCaseResponse> findAllByIds(Long projectId, Collection<Long> ids) {
-        return testCaseRepository.findAllByProjectIdAndIdIn(projectId, ids).stream()
+    public Map<Long, TestCaseResponse> findAllByIds(Collection<Long> ids) {
+        return testCaseRepository.findAllById(ids).stream()
                 .map(TestCaseResponse::from)
                 .collect(Collectors.toMap(TestCaseResponse::id, Function.identity()));
     }
@@ -76,10 +77,10 @@ public class TestCaseService {
 
     public TestCaseResponse create(Long projectId, TestCaseRequest request) {
         Project project = projectRepository.findById(projectId)
-                .orElseThrow(() -> new NotFoundException("Proje bulunamadı: " + projectId));
+                .orElseThrow(() -> new NotFoundException("API bulunamadı: " + projectId));
         String name = request.name().trim();
         if (testCaseRepository.existsByProjectIdAndName(projectId, name)) {
-            throw new ConflictException("Bu projede bu isimde bir test zaten var: " + name);
+            throw new ConflictException("Bu API'de bu isimde bir test zaten var: " + name);
         }
         TestCase testCase = new TestCase(project);
         apply(testCase, projectId, name, request);
@@ -93,7 +94,7 @@ public class TestCaseService {
         TestCase testCase = getTestCase(projectId, id);
         String name = request.name().trim();
         if (testCaseRepository.existsByProjectIdAndNameAndIdNot(projectId, name, id)) {
-            throw new ConflictException("Bu projede bu isimde bir test zaten var: " + name);
+            throw new ConflictException("Bu API'de bu isimde bir test zaten var: " + name);
         }
         String oldName = testCase.getName();
         String oldRequest = testCase.getHttpMethod() + " " + testCase.getPath();
@@ -117,7 +118,7 @@ public class TestCaseService {
         }
         // Takım için de aynı kural (bkz. V7__test_suite.sql).
         if (testCaseRepository.isUsedInSuite(id)) {
-            throw new ConflictException("Bu test bir takımda kullanılıyor. Önce takımdan çıkarın.");
+            throw new ConflictException("Bu test bir test setinde kullanılıyor. Önce test setinden çıkarın.");
         }
         testCaseRepository.delete(testCase);
         auditService.record(projectId, AuditAction.DELETE, AuditTargetType.TEST_CASE, id, testCase.getName(), null);
@@ -158,7 +159,7 @@ public class TestCaseService {
 
     private void ensureProjectExists(Long projectId) {
         if (!projectRepository.existsById(projectId)) {
-            throw new NotFoundException("Proje bulunamadı: " + projectId);
+            throw new NotFoundException("API bulunamadı: " + projectId);
         }
     }
 

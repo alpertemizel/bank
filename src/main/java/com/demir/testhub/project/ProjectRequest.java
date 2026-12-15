@@ -15,8 +15,8 @@ import jakarta.validation.constraints.Size;
  */
 public record ProjectRequest(
 
-        @NotBlank(message = "Proje adı boş olamaz")
-        @Size(max = 100, message = "Proje adı en fazla 100 karakter olabilir")
+        @NotBlank(message = "API adı boş olamaz")
+        @Size(max = 100, message = "API adı en fazla 100 karakter olabilir")
         String name,
 
         @Size(max = 1000, message = "Açıklama en fazla 1000 karakter olabilir")

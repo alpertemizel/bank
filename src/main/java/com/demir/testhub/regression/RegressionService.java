@@ -142,10 +142,10 @@ public class RegressionService {
         if (runId == null) {
             throw new BadRequestException("Referans yapılacak çalıştırma (runId) zorunlu");
         }
-        RunDetailResponse run = runHistoryService.findById(projectId, runId);
+        RunDetailResponse run = runHistoryService.findById(runId);
         if (run.summary().kind() != RunKind.TEST || !run.summary().targetId().equals(testCaseId)) {
             throw new BadRequestException("Çalıştırma #" + runId + " bu testin tek başına çalıştırılması değil. "
-                    + "Senaryo/takım adımlarındaki yanıtlar için referansı silin; sonraki başarılı çalıştırma "
+                    + "Senaryo/test seti adımlarındaki yanıtlar için referansı silin; sonraki başarılı çalıştırma "
                     + "yeni referans olur.");
         }
         if (run.summary().environmentId() == null) {

@@ -23,7 +23,7 @@ class RunLimiterTests {
 
         assertThatThrownBy(() -> limiter.acquire(1L))
                 .isInstanceOf(TooManyRequestsException.class)
-                .hasMessageContaining("Bu projede aynı anda en fazla 2");
+                .hasMessageContaining("Bu API'de aynı anda en fazla 2");
         // Başka bir projenin hakkı ayrı.
         RunLimiter.Permit b1 = limiter.acquire(2L);
 

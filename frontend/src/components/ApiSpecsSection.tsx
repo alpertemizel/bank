@@ -116,7 +116,7 @@ export default function ApiSpecsSection({
           </form>
 
           {specs.length === 0 ? (
-            <p className="mb-0 text-muted">Bu projeye henüz API tanımı yüklenmedi.</p>
+            <p className="mb-0 text-muted">Bu API'ye henüz OpenAPI tanımı yüklenmedi.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="table whitespace-nowrap">

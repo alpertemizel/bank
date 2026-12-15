@@ -1,21 +1,23 @@
 package com.demir.testhub.history;
 
 import com.demir.testhub.project.Project;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Bir çalıştırmanın kaydı. V8__run_history.sql içindeki "run_record" tablosu.
@@ -31,9 +33,16 @@ public class RunRecord {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "project_id", nullable = false, updatable = false)
-    private Project project;
+    // Yalnızca tek test çalıştırmasında dolu (V14). Proje silinince bu kayıtlar da silinir (ON DELETE CASCADE).
+    @Column(name = "project_id", updatable = false)
+    private Long projectId;
+
+    // Çalıştırmanın dokunduğu projeler (run_record_project). Çok projeli senaryo/takımda birden çok olur;
+    // geçmiş ve dashboard "bu projeyle ilgili çalıştırmalar" filtresini buradan yapar.
+    @ElementCollection
+    @CollectionTable(name = "run_record_project", joinColumns = @JoinColumn(name = "run_id"))
+    @Column(name = "project_id", nullable = false)
+    private Set<Long> projectIds = new HashSet<>();
 
     // EnumType.STRING: veritabanına "SUITE" gibi adıyla yazılır. Varsayılan (ORDINAL) sıra numarası yazardı;
     // enum'a yeni bir değer eklenip sıra değişince eski kayıtlar yanlış okunurdu.
@@ -83,18 +92,20 @@ public class RunRecord {
     protected RunRecord() {
     }
 
+    /** Tek projeli, elle başlatılmış bir çalıştırma (testlerde kısa yol). */
     public RunRecord(Project project, RunKind kind, Long targetId, String targetName, Long environmentId,
                      String environmentName, Instant startedAt, long durationMs, boolean passed,
                      int passedCount, int totalCount, String result) {
-        this(project, kind, targetId, targetName, environmentId, environmentName, startedAt, durationMs, passed,
-                passedCount, totalCount, result, RunTrigger.MANUAL);
+        this(project.getId(), Set.of(project.getId()), kind, targetId, targetName, environmentId, environmentName,
+                startedAt, durationMs, passed, passedCount, totalCount, result, RunTrigger.MANUAL);
     }
 
-    public RunRecord(Project project, RunKind kind, Long targetId, String targetName, Long environmentId,
-                     String environmentName, Instant startedAt, long durationMs, boolean passed,
+    public RunRecord(Long projectId, Set<Long> projectIds, RunKind kind, Long targetId, String targetName,
+                     Long environmentId, String environmentName, Instant startedAt, long durationMs, boolean passed,
                      int passedCount, int totalCount, String result, RunTrigger trigger) {
         this.trigger = trigger;
-        this.project = project;
+        this.projectId = projectId;
+        this.projectIds.addAll(projectIds);
         this.kind = kind;
         this.targetId = targetId;
         this.targetName = targetName;
@@ -112,8 +123,12 @@ public class RunRecord {
         return id;
     }
 
-    public Project getProject() {
-        return project;
+    public Long getProjectId() {
+        return projectId;
+    }
+
+    public Set<Long> getProjectIds() {
+        return projectIds;
     }
 
     public RunKind getKind() {

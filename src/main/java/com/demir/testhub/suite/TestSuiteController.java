@@ -1,6 +1,6 @@
 package com.demir.testhub.suite;
 
-import com.demir.testhub.testrun.TestRunRequest;
+import com.demir.testhub.testrun.MultiProjectRunRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -17,11 +17,11 @@ import java.net.URI;
 import java.util.List;
 
 /**
- * Takımlar projenin alt kaynağı: /api/projects/{projectId}/test-suites
- * Çalıştırma: POST .../test-suites/{id}/run
+ * Takımlar projelerden bağımsız (V14): /api/test-suites
+ * Çalıştırma: POST /api/test-suites/{id}/run
  */
 @RestController
-@RequestMapping("/api/projects/{projectId}/test-suites")
+@RequestMapping("/api/test-suites")
 public class TestSuiteController {
 
     private final TestSuiteService testSuiteService;
@@ -33,19 +33,18 @@ public class TestSuiteController {
     }
 
     @GetMapping
-    public List<TestSuiteResponse> list(@PathVariable Long projectId) {
-        return testSuiteService.findAll(projectId);
+    public List<TestSuiteResponse> list() {
+        return testSuiteService.findAll();
     }
 
     @GetMapping("/{id}")
-    public TestSuiteResponse get(@PathVariable Long projectId, @PathVariable Long id) {
-        return testSuiteService.findById(projectId, id);
+    public TestSuiteResponse get(@PathVariable Long id) {
+        return testSuiteService.findById(id);
     }
 
     @PostMapping
-    public ResponseEntity<TestSuiteResponse> create(@PathVariable Long projectId,
-                                                    @Valid @RequestBody TestSuiteRequest request) {
-        TestSuiteResponse created = testSuiteService.create(projectId, request);
+    public ResponseEntity<TestSuiteResponse> create(@Valid @RequestBody TestSuiteRequest request) {
+        TestSuiteResponse created = testSuiteService.create(request);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(created.id())
@@ -54,24 +53,24 @@ public class TestSuiteController {
     }
 
     @PutMapping("/{id}")
-    public TestSuiteResponse update(@PathVariable Long projectId, @PathVariable Long id,
+    public TestSuiteResponse update(@PathVariable Long id,
                                     @Valid @RequestBody TestSuiteRequest request) {
-        return testSuiteService.update(projectId, id, request);
+        return testSuiteService.update(id, request);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Long projectId, @PathVariable Long id) {
-        testSuiteService.delete(projectId, id);
+    public ResponseEntity<Void> delete(@PathVariable Long id) {
+        testSuiteService.delete(id);
         return ResponseEntity.noContent().build();
     }
 
     /**
-     * Takımı seçilen ortamda çalıştırır. Testler kalsa da 200 döner; sonuç gövdedeki "passed" alanındadır.
-     * İstek gövdesi tek testle aynı: {"environmentId": 3, "variables": {...}}
+     * Takımı çalıştırır; her proje için seçilen ortamı kullanır. Testler kalsa da 200 döner; sonuç gövdedeki
+     * "passed" alanındadır. İstek: {"environments": {"3": 7, "5": 12}, "variables": {...}}
      */
     @PostMapping("/{id}/run")
-    public SuiteRunResponse run(@PathVariable Long projectId, @PathVariable Long id,
-                                @Valid @RequestBody TestRunRequest request) {
-        return suiteRunService.run(projectId, id, request);
+    public SuiteRunResponse run(@PathVariable Long id,
+                                @Valid @RequestBody MultiProjectRunRequest request) {
+        return suiteRunService.run(id, request);
     }
 }

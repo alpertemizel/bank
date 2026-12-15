@@ -70,13 +70,13 @@ public class ApiSpecService {
      */
     public ApiSpecResponse importSpec(Long projectId, MultipartFile file) {
         Project project = projectRepository.findById(projectId)
-                .orElseThrow(() -> new NotFoundException("Proje bulunamadı: " + projectId));
+                .orElseThrow(() -> new NotFoundException("API bulunamadı: " + projectId));
 
         String content = readContent(file);
         OpenApiSpecParser.ParsedSpec parsed = parser.parse(content);
 
         if (apiSpecRepository.existsByProjectIdAndTitle(projectId, parsed.title())) {
-            throw new ConflictException("Bu projede bu başlıkta bir API tanımı zaten var: " + parsed.title());
+            throw new ConflictException("Bu API'de bu başlıkta bir tanım zaten var: " + parsed.title());
         }
 
         ApiSpec spec = apiSpecRepository.save(
@@ -119,7 +119,7 @@ public class ApiSpecService {
 
     private void ensureProjectExists(Long projectId) {
         if (!projectRepository.existsById(projectId)) {
-            throw new NotFoundException("Proje bulunamadı: " + projectId);
+            throw new NotFoundException("API bulunamadı: " + projectId);
         }
     }
 

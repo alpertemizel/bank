@@ -48,7 +48,7 @@ export default function ProjectsPage() {
   }
 
   async function handleDelete(project: Project) {
-    if (!confirm(`"${project.name}" projesi ve tüm ortamları silinsin mi?`)) {
+    if (!confirm(`"${project.name}" API'si ve tüm ortamları silinsin mi?`)) {
       return
     }
     try {
@@ -61,16 +61,16 @@ export default function ProjectsPage() {
 
   return (
     <>
-      <h1 className="mb-6 text-2xl font-bold">Projeler</h1>
+      <h1 className="mb-6 text-2xl font-bold">API'ler</h1>
 
       {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
 
       <div className="card mb-6 border-0">
         <div className="card-body p-5">
-          <h2 className="card-title mb-4 text-lg">Yeni proje</h2>
+          <h2 className="card-title mb-4 text-lg">Yeni API</h2>
           <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-4">
             <div className="form-field w-full sm:w-64">
-              <label htmlFor="projectName" className="form-label">Proje adı</label>
+              <label htmlFor="projectName" className="form-label">API adı</label>
               <input
                 id="projectName"
                 className="form-control"
@@ -91,7 +91,7 @@ export default function ProjectsPage() {
               />
             </div>
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Kaydediliyor…' : 'Proje ekle'}
+              {saving ? 'Kaydediliyor…' : 'API ekle'}
             </button>
           </form>
         </div>
@@ -102,7 +102,7 @@ export default function ProjectsPage() {
           {loading ? (
             <p className="mb-0 text-muted">Yükleniyor…</p>
           ) : projects.length === 0 ? (
-            <p className="mb-0 text-muted">Henüz proje yok.</p>
+            <p className="mb-0 text-muted">Henüz API yok.</p>
           ) : (
             // overflow-x-auto: tablo dar ekrana sığmazsa sayfa yerine sadece tablo yana kayar.
             <div className="overflow-x-auto">

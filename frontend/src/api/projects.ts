@@ -13,6 +13,12 @@ export type Project = {
   updatedAt: string
 }
 
+// Bir projenin kısa kimliği (id + ad). Senaryo ve takımlar hangi projelerin testlerini içerdiğini böyle söyler.
+export type ProjectRef = {
+  id: number
+  name: string
+}
+
 // Backend'deki ProjectRequest record'unun karşılığı.
 export type ProjectRequest = {
   name: string

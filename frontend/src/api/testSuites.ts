@@ -1,5 +1,9 @@
-// Backend'deki /api/projects/{projectId}/test-suites uç noktalarıyla konuşan fonksiyonlar.
+// Backend'deki /api/test-suites uç noktalarıyla konuşan fonksiyonlar.
+// Takımlar da senaryolar gibi projeye bağlı değil: farklı projelerin testleri bir takımda olabilir.
 import { request } from './client'
+import type { EnvironmentChoice } from './environments'
+import type { ProjectRef } from './projects'
+import type { EnvironmentMap } from './scenarios'
 import type { TestRunResponse } from './testCases'
 
 // Takımdaki bir test. position 1'den başlar.
@@ -9,14 +13,21 @@ export type TestSuiteItem = {
   testCaseName: string
   method: string
   path: string
+  projectId: number
+  projectName: string
 }
 
 export type TestSuite = {
   id: number
-  projectId: number
   name: string
   description: string | null
+  projects: ProjectRef[]
   testCases: TestSuiteItem[]
+  // Varsayılan başlangıç değişkenleri; çalıştırırken/zamanlamada girilen değer bunların üzerine yazar.
+  defaultVariables: Record<string, string>
+  // Dışarıdan verilmesi gereken değişkenler: bir testte kullanılıp o testin kendisinin çekmedikleri.
+  // Testler bağımsız olduğu için bir testin çektiği değer diğerine geçmez; o da burada listelenir.
+  inputVariables: string[]
   createdAt: string
   updatedAt: string
 }
@@ -26,6 +37,8 @@ export type TestSuiteRequest = {
   name: string
   description: string | null
   testCaseIds: number[]
+  // Düz metin saklanır: adı token/şifre gibi olan değişken kabul edilmez.
+  defaultVariables: Record<string, string>
 }
 
 // Senaryodan farklı olarak "atlandı" yok: bir testin kalması diğerlerini durdurmaz. Süre sınırı aşılırsa
@@ -33,8 +46,9 @@ export type TestSuiteRequest = {
 export type SuiteRunResponse = {
   suiteId: number
   suiteName: string
-  environmentId: number
-  environmentName: string
+  // Proje başına seçilen ortamlar. Eski kayıtlarda bunun yerine tek bir environmentName var.
+  environments?: EnvironmentChoice[]
+  environmentName?: string
   startedAt: string
   durationMs: number
   passed: boolean
@@ -47,34 +61,31 @@ export type SuiteRunResponse = {
   runId?: number | null
 }
 
-function basePath(projectId: number): string {
-  return `/api/projects/${projectId}/test-suites`
+const BASE = '/api/test-suites'
+
+export function listTestSuites(): Promise<TestSuite[]> {
+  return request<TestSuite[]>(BASE)
 }
 
-export function listTestSuites(projectId: number): Promise<TestSuite[]> {
-  return request<TestSuite[]>(basePath(projectId))
+export function createTestSuite(body: TestSuiteRequest): Promise<TestSuite> {
+  return request<TestSuite>(BASE, { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function createTestSuite(projectId: number, body: TestSuiteRequest): Promise<TestSuite> {
-  return request<TestSuite>(basePath(projectId), { method: 'POST', body: JSON.stringify(body) })
+export function updateTestSuite(id: number, body: TestSuiteRequest): Promise<TestSuite> {
+  return request<TestSuite>(`${BASE}/${id}`, { method: 'PUT', body: JSON.stringify(body) })
 }
 
-export function updateTestSuite(projectId: number, id: number, body: TestSuiteRequest): Promise<TestSuite> {
-  return request<TestSuite>(`${basePath(projectId)}/${id}`, { method: 'PUT', body: JSON.stringify(body) })
-}
-
-export function deleteTestSuite(projectId: number, id: number): Promise<void> {
-  return request<void>(`${basePath(projectId)}/${id}`, { method: 'DELETE' })
+export function deleteTestSuite(id: number): Promise<void> {
+  return request<void>(`${BASE}/${id}`, { method: 'DELETE' })
 }
 
 export function runTestSuite(
-  projectId: number,
   id: number,
-  environmentId: number,
+  environments: EnvironmentMap,
   variables: Record<string, string>,
 ): Promise<SuiteRunResponse> {
-  return request<SuiteRunResponse>(`${basePath(projectId)}/${id}/run`, {
+  return request<SuiteRunResponse>(`${BASE}/${id}/run`, {
     method: 'POST',
-    body: JSON.stringify({ environmentId, variables }),
+    body: JSON.stringify({ environments, variables }),
   })
 }

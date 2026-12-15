@@ -49,13 +49,13 @@ public class RunHistoryService {
 
     @Transactional
     public Long record(NewRun run) {
-        // getReferenceById: projeyi veritabanından OKUMAZ, yalnızca kimliğini taşıyan bir "vekil" nesne verir.
-        // Yabancı anahtarı yazmak için bu yeterli; gereksiz bir SELECT atılmaz.
-        RunRecord record = new RunRecord(projectRepository.getReferenceById(run.projectId()), run.kind(),
-                run.targetId(), run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(),
-                run.durationMs(), run.passed(), run.passedCount(), run.totalCount(),
-                jsonMapper.writeValueAsString(run.result()), run.trigger());
+        RunRecord record = new RunRecord(run.projectId(), run.projectIds(), run.kind(), run.targetId(),
+                run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(), run.durationMs(),
+                run.passed(), run.passedCount(), run.totalCount(), jsonMapper.writeValueAsString(run.result()),
+                run.trigger());
         Long id = runRecordRepository.save(record).getId();
+        // Denetim kaydı tek projeye bağlanabilir: çalıştırma tek projeye dokunduysa o, yoksa proje yok (null).
+        Long auditProjectId = run.projectIds().size() == 1 ? run.projectIds().iterator().next() : null;
         // Her kayıtlı çalıştırma denetim kaydına da düşer, aynı transaction'da. Ayrıntılı sonuç burada
         // değil geçmişte (run_record); denetim kaydı yalnızca "kim, neyi, hangi ortamda çalıştırdı" der.
         String outcome = run.passed() ? "GEÇTİ" : "KALDI";
@@ -63,10 +63,10 @@ public class RunHistoryService {
                 + run.totalCount() + "); çalıştırma #" + id;
         if (run.trigger() == RunTrigger.SCHEDULE) {
             // Zamanlayıcının başlattığı çalıştırmada ortada bir kullanıcı yok; işlemi yapan "sistem".
-            auditService.recordSystem(run.projectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(),
+            auditService.recordSystem(auditProjectId, AuditAction.RUN, targetType(run.kind()), run.targetId(),
                     run.targetName(), "Zamanlanmış; " + details);
         } else {
-            auditService.record(run.projectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(),
+            auditService.record(auditProjectId, AuditAction.RUN, targetType(run.kind()), run.targetId(),
                     run.targetName(), details);
         }
         return id;
@@ -81,12 +81,15 @@ public class RunHistoryService {
     }
 
     /**
+     * @param projectId null: tüm projeler. Verilirse bu projeye dokunan çalıştırmalar (çok projeli senaryolar dahil).
      * @param kind     null: tüm türler
      * @param targetId belirli bir test/senaryo/takımın geçmişi; kind de verilmeli (id'ler türler arasında çakışır)
      */
     @Transactional(readOnly = true)
     public RunPageResponse list(Long projectId, RunKind kind, Long targetId, int page, int size) {
-        requireProject(projectId);
+        if (projectId != null) {
+            requireProject(projectId);
+        }
         if (targetId != null && kind == null) {
             throw new BadRequestException("targetId ile birlikte kind de verilmeli (TEST, SCENARIO ya da SUITE)");
         }
@@ -98,22 +101,14 @@ public class RunHistoryService {
         }
 
         Pageable pageable = PageRequest.of(page, size, NEWEST_FIRST);
-        Page<RunRecord> records;
-        if (kind == null) {
-            records = runRecordRepository.findAllByProjectId(projectId, pageable);
-        } else if (targetId == null) {
-            records = runRecordRepository.findAllByProjectIdAndKind(projectId, kind, pageable);
-        } else {
-            records = runRecordRepository.findAllByProjectIdAndKindAndTargetId(projectId, kind, targetId, pageable);
-        }
+        Page<RunRecord> records = runRecordRepository.search(projectId, kind, targetId, pageable);
         return new RunPageResponse(records.map(RunSummaryResponse::from).getContent(), page, size,
                 records.getTotalElements(), records.getTotalPages());
     }
 
     @Transactional(readOnly = true)
-    public RunDetailResponse findById(Long projectId, Long id) {
-        requireProject(projectId);
-        RunRecord record = runRecordRepository.findByIdAndProjectId(id, projectId)
+    public RunDetailResponse findById(Long id) {
+        RunRecord record = runRecordRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Çalıştırma kaydı bulunamadı: " + id));
         return new RunDetailResponse(RunSummaryResponse.from(record), record.getResult());
     }
@@ -144,7 +139,7 @@ public class RunHistoryService {
 
     private void requireProject(Long projectId) {
         if (!projectRepository.existsById(projectId)) {
-            throw new NotFoundException("Proje bulunamadı: " + projectId);
+            throw new NotFoundException("API bulunamadı: " + projectId);
         }
     }
 }

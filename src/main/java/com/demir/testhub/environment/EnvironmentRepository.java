@@ -28,7 +28,9 @@ public interface EnvironmentRepository extends JpaRepository<Environment, Long> 
     // Güncellemede: güncellenen ortam DIŞINDA aynı projede bu isim var mı?
     boolean existsByProjectIdAndNameAndIdNot(Long projectId, String name, Long id);
 
-    // Ortamı kullanan bir zamanlama var mı? (run_schedule, schedule paketinin tablosu; bkz. TestSuiteRepository.)
-    @Query(value = "SELECT EXISTS (SELECT 1 FROM run_schedule WHERE environment_id = :id)", nativeQuery = true)
+    // Ortamı kullanan bir zamanlama var mı? (run_schedule_environment, schedule paketinin tablosu;
+    // bkz. TestSuiteRepository.)
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM run_schedule_environment WHERE environment_id = :id)",
+            nativeQuery = true)
     boolean isUsedInSchedule(@Param("id") Long id);
 }

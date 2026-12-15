@@ -1,9 +1,10 @@
 package com.demir.testhub.schedule;
 
-import com.demir.testhub.environment.Environment;
-import com.demir.testhub.project.Project;
+import com.demir.testhub.scenario.Scenario;
 import com.demir.testhub.suite.TestSuite;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -13,6 +14,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -20,10 +22,13 @@ import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Zamanlanmış çalıştırma: "şu takımı, şu ortamda, şu cron'a göre çalıştır". V13__run_schedule.sql.
+ * Zamanlanmış çalıştırma: "şu takımı (ya da senaryoyu), şu ortamlarda, şu cron'a göre çalıştır". V13__run_schedule.sql.
+ * V17'den beri suite ile scenario'dan tam olarak biri dolu (veritabanında CHECK).
+ * V14'ten beri projeye ait değil; takımdaki her proje için bir ortam saklar (run_schedule_environment).
  *
  * İki tür alan var:
  * - Kullanıcının girdikleri (ad, takım, ortam, cron, saat dilimi, değişkenler, açık/kapalı)
@@ -37,20 +42,25 @@ public class RunSchedule {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "project_id", nullable = false, updatable = false)
-    private Project project;
-
     @Column(nullable = false, length = 200)
     private String name;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "suite_id", nullable = false)
+    // İkisinden yalnızca biri dolu: takım zamanlamasında scenario, senaryo zamanlamasında suite boş kalır.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "suite_id")
     private TestSuite suite;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "environment_id", nullable = false)
-    private Environment environment;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "scenario_id")
+    private Scenario scenario;
+
+    // Proje kimliği → o projenin ortam kimliği. @ElementCollection + Map: run_schedule_environment tablosunda
+    // her satır bir eşleme; @MapKeyColumn haritanın anahtarının (proje) hangi sütunda durduğunu söyler.
+    @ElementCollection
+    @CollectionTable(name = "run_schedule_environment", joinColumns = @JoinColumn(name = "schedule_id"))
+    @MapKeyColumn(name = "project_id")
+    @Column(name = "environment_id", nullable = false)
+    private Map<Long, Long> environments = new HashMap<>();
 
     @Column(nullable = false, length = 100)
     private String cron;
@@ -86,11 +96,7 @@ public class RunSchedule {
     @Column(nullable = false)
     private Instant updatedAt;
 
-    protected RunSchedule() {
-    }
-
-    public RunSchedule(Project project) {
-        this.project = project;
+    public RunSchedule() {
     }
 
     /** Son çalışmanın sonucunu yazar (bkz. ScheduleRunner). */
@@ -103,10 +109,6 @@ public class RunSchedule {
 
     public Long getId() {
         return id;
-    }
-
-    public Project getProject() {
-        return project;
     }
 
     public String getName() {
@@ -125,12 +127,27 @@ public class RunSchedule {
         this.suite = suite;
     }
 
-    public Environment getEnvironment() {
-        return environment;
+    public Scenario getScenario() {
+        return scenario;
     }
 
-    public void setEnvironment(Environment environment) {
-        this.environment = environment;
+    public void setScenario(Scenario scenario) {
+        this.scenario = scenario;
+    }
+
+    /** Ekranda ve denetim kaydında: "Takım: Gece regresyonu" ya da "Senaryo: Pet yaşam döngüsü". */
+    public String targetLabel() {
+        return suite != null ? "Test seti: " + suite.getName() : "Senaryo: " + scenario.getName();
+    }
+
+    public Map<Long, Long> getEnvironments() {
+        return environments;
+    }
+
+    // Haritayı yenisiyle değiştirmek yerine içini güncelliyoruz (bkz. Scenario.setTestCaseIds).
+    public void setEnvironments(Map<Long, Long> environments) {
+        this.environments.clear();
+        this.environments.putAll(environments);
     }
 
     public String getCron() {

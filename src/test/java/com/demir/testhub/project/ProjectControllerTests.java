@@ -85,7 +85,7 @@ class ProjectControllerTests {
     void getUnknownIdReturns404() {
         assertThat(mvc.get().uri("/api/projects/{id}", 999_999))
                 .hasStatus(HttpStatus.NOT_FOUND)
-                .bodyJson().extractingPath("$.detail").isEqualTo("Proje bulunamadı: 999999");
+                .bodyJson().extractingPath("$.detail").isEqualTo("API bulunamadı: 999999");
     }
 
     @Test

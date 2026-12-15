@@ -7,19 +7,20 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Çalıştırma geçmişi: /api/projects/{projectId}/runs
+ * Çalıştırma geçmişi: /api/runs (V14'ten beri projelerden bağımsız; senaryolar birden çok projeye dokunabilir).
  *
  * Yalnızca okuma var. Kayıtlar çalıştırma uç noktalarınca (test/senaryo/takım "run") otomatik yazılır;
  * geçmiş elle eklenemez, değiştirilemez.
  *
  * Örnekler:
- *   GET .../runs                               → son 20 çalıştırma (her tür)
- *   GET .../runs?kind=SUITE&page=1             → takım çalıştırmaları, 2. sayfa
- *   GET .../runs?kind=TEST&targetId=7          → 7 numaralı testin geçmişi
- *   GET .../runs/42                            → 42 numaralı çalıştırmanın tüm sonucu
+ *   GET /api/runs                               → son 20 çalıştırma (her tür, tüm projeler)
+ *   GET /api/runs?projectId=3                   → 3 numaralı projeye dokunan çalıştırmalar
+ *   GET /api/runs?kind=SUITE&page=1             → takım çalıştırmaları, 2. sayfa
+ *   GET /api/runs?kind=TEST&targetId=7          → 7 numaralı testin geçmişi
+ *   GET /api/runs/42                            → 42 numaralı çalıştırmanın tüm sonucu
  */
 @RestController
-@RequestMapping("/api/projects/{projectId}/runs")
+@RequestMapping("/api/runs")
 public class RunHistoryController {
 
     private final RunHistoryService runHistoryService;
@@ -31,7 +32,7 @@ public class RunHistoryController {
     // @RequestParam(required = false): adresteki ?kind=... verilmezse null gelir.
     // Geçersiz bir kind (ör. ?kind=FOO) Spring tarafından 400 ile reddedilir.
     @GetMapping
-    public RunPageResponse list(@PathVariable Long projectId,
+    public RunPageResponse list(@RequestParam(required = false) Long projectId,
                                 @RequestParam(required = false) RunKind kind,
                                 @RequestParam(required = false) Long targetId,
                                 @RequestParam(defaultValue = "0") int page,
@@ -40,7 +41,7 @@ public class RunHistoryController {
     }
 
     @GetMapping("/{id}")
-    public RunDetailResponse get(@PathVariable Long projectId, @PathVariable Long id) {
-        return runHistoryService.findById(projectId, id);
+    public RunDetailResponse get(@PathVariable Long id) {
+        return runHistoryService.findById(id);
     }
 }
