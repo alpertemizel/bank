@@ -9,13 +9,15 @@ import StepProject from '../components/StepProject'
 import SuiteRunResult from '../components/SuiteRunResult'
 import TestRunResult from '../components/TestRunResult'
 
-const kindLabels: Record<RunKind, string> = {
-  TEST: 'Test',
-  SCENARIO: 'Senaryo',
-  SUITE: 'Test seti',
-}
+// Geçmiş türlere göre ayrı sekmelerde: senaryolar ve test setleri farklı şeyler (zincirli akış / bağımsız testler),
+// aynı listede karışınca okunmuyor. key adreste görünür: /runs?tur=test-seti. Böylece sayfa yenilenince sekme kalır.
+const tabs: { key: string; kind: RunKind; label: string; empty: string }[] = [
+  { key: 'senaryo', kind: 'SCENARIO', label: 'Senaryo geçmişi', empty: 'Henüz senaryo çalıştırılmadı.' },
+  { key: 'test-seti', kind: 'SUITE', label: 'Test seti geçmişi', empty: 'Henüz test seti çalıştırılmadı.' },
+  { key: 'test', kind: 'TEST', label: 'Tekil testler', empty: "Henüz tek başına test çalıştırılmadı (API sayfasındaki Testler sekmesi)." },
+]
 
-// "/runs": çalıştırma geçmişi. Tüm API'lerin test/senaryo/takım çalıştırmaları, en yeni önce.
+// "/runs": çalıştırma geçmişi. Her sekmede tek tür; kayıtlar en yeni üstte olacak şekilde sıralı.
 // Proje filtresi seçilirse yalnızca o projeye dokunan çalıştırmalar (çok projeli senaryolar dahil) görünür.
 // Bir satıra tıklanınca o çalıştırmanın sonucu, çalıştırma anındaki görünümüyle aynen açılır.
 export default function RunHistoryPage() {
@@ -24,8 +26,10 @@ export default function RunHistoryPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const projectIdParam = searchParams.get('projectId')
   const projectId = projectIdParam === null ? null : Number(projectIdParam)
+  // Adreste geçersiz ya da hiç sekme yoksa ilk sekme (senaryo).
+  const tab = tabs.find((t) => t.key === searchParams.get('tur')) ?? tabs[0]
+  const kind = tab.kind
   const [projects, setProjects] = useState<Project[]>([])
-  const [kind, setKind] = useState<RunKind | null>(null)
   const [page, setPage] = useState(0)
   const [data, setData] = useState<RunPage | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,15 +70,21 @@ export default function RunHistoryPage() {
 
   const projectNameById = new Map(projects.map((p) => [p.id, p.name]))
 
-  function changeKind(next: RunKind | null) {
-    setKind(next)
+  // Adresteki filtreleri birlikte yazar; birini değiştirirken diğeri kaybolmasın.
+  function updateParams(nextTab: string, nextProjectId: number | null) {
+    const params: Record<string, string> = { tur: nextTab }
+    if (nextProjectId !== null) params.projectId = String(nextProjectId)
+    setSearchParams(params)
     setPage(0)
+    setDetail(null)
+  }
+
+  function changeTab(next: string) {
+    updateParams(next, projectId)
   }
 
   function changeProject(next: number | null) {
-    setSearchParams(next === null ? {} : { projectId: String(next) })
-    setPage(0)
-    setDetail(null)
+    updateParams(tab.key, next)
   }
 
   async function openDetail(id: number) {
@@ -93,11 +103,27 @@ export default function RunHistoryPage() {
   return (
     <>
       <h1 className="mb-1 text-2xl font-bold">Çalıştırma geçmişi</h1>
-      <p className="text-muted">Test, senaryo ve test seti çalıştırmaları; elle başlatılanlar ve zamanlanmış olanlar.</p>
+      <p className="text-muted">Elle başlatılan ve zamanlanmış çalıştırmalar; en yeni üstte.</p>
+
+      {/* Sekmeler: role="tablist" ekran okuyucuya bunun bir sekme grubu olduğunu söyler. */}
+      <div className="nav nav-underline mt-6 border-b border-subtle" role="tablist" aria-label="Geçmiş türü">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={t.key === tab.key}
+            className={`nav-link px-4 py-2 ${t.key === tab.key ? 'active font-semibold' : 'text-muted'}`}
+            onClick={() => changeTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
       <div className="card mt-6 border-0">
         <div className="card-body p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="card-title text-lg">Çalıştırmalar</h2>
+            <h2 className="card-title text-lg">{tab.label}</h2>
             <div className="flex items-center gap-2">
               <select
                 aria-label="API"
@@ -108,17 +134,6 @@ export default function RunHistoryPage() {
                 <option value="">Tüm API'ler</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-              <select
-                aria-label="Tür"
-                className="form-select form-select-sm w-auto"
-                value={kind ?? ''}
-                onChange={(e) => changeKind(e.target.value === '' ? null : (e.target.value as RunKind))}
-              >
-                <option value="">Tümü</option>
-                {(Object.keys(kindLabels) as RunKind[]).map((k) => (
-                  <option key={k} value={k}>{kindLabels[k]}</option>
                 ))}
               </select>
               <button
@@ -138,7 +153,7 @@ export default function RunHistoryPage() {
             <p className="mb-0 text-muted">Yükleniyor…</p>
           ) : data.items.length === 0 ? (
             <p className="mb-0 text-muted">
-              {kind === null ? 'Henüz çalıştırma yok. Bir test, senaryo ya da test seti çalıştırınca burada görünür.' : 'Bu türde çalıştırma yok.'}
+              {projectId === null ? tab.empty : 'Bu API için bu türde çalıştırma yok.'}
             </p>
           ) : (
             <>
@@ -146,8 +161,7 @@ export default function RunHistoryPage() {
                 <table className="table whitespace-nowrap">
                   <thead>
                     <tr>
-                      <th scope="col" className="ps-0">Zaman</th>
-                      <th scope="col">Tür</th>
+                      <th scope="col" className="ps-0" aria-sort="descending">Zaman ↓</th>
                       <th scope="col">Ad</th>
                       <th scope="col">API</th>
                       <th scope="col">Ortam</th>
@@ -160,13 +174,12 @@ export default function RunHistoryPage() {
                     {data.items.map((run) => (
                       <tr key={run.id} className={detail?.summary.id === run.id ? 'table-active' : undefined}>
                         <td className="ps-0 text-muted">{new Date(run.startedAt).toLocaleString('tr-TR')}</td>
-                        <td>
-                          {kindLabels[run.kind]}
+                        <td className="font-semibold">
+                          {run.targetName}
                           {run.trigger === 'SCHEDULE' && (
-                            <span className="badge badge-subtle-info ms-2" title="Zamanlayıcı başlattı">zamanlanmış</span>
+                            <span className="badge badge-subtle-info ms-2 font-normal" title="Zamanlayıcı başlattı">zamanlanmış</span>
                           )}
                         </td>
-                        <td className="font-semibold">{run.targetName}</td>
                         <td>
                           <div className="flex flex-wrap gap-1">
                             {run.projectIds.map((id) => <StepProject key={id} name={projectNameById.get(id) ?? `#${id}`} />)}
