@@ -26,14 +26,26 @@ import java.util.regex.Pattern;
  *   {{$timestamp}}     şu anki zaman, epoch milisaniye
  *   {{$isoTimestamp}}  şu anki zaman, ISO-8601 (2026-12-12T10:15:30Z)
  *   {{$randomInt}}     0–999999 arası rastgele sayı
+ *
+ * Veri seti değişkenleri (V18): {{data.amount}} gibi "data." ile başlayan adlar senaryoya bağlı veri setinin
+ * o anki satırından gelir (her satır bir iterasyon). Kullanıcı bunları varsayılan olarak kaydedemez, bir
+ * testin yanıtından da çekemez (çekilen değişkenin adında nokta olamaz); böylece satırdaki değer ezilmez.
  */
 public final class Variables {
 
     /** Değişken adı kuralı: harf veya _ ile başlar; harf, rakam, _ içerir. */
     public static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
 
-    // {{ ad }} — kenarlardaki boşluklara izin var. "$" ile başlayanlar hazır değişkenler.
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{\\s*(\\$?[A-Za-z_][A-Za-z0-9_]*)\\s*}}");
+    /** Veri seti sütununa başvuran değişkenlerin ön eki: {{data.amount}} → "amount" sütunu. */
+    public static final String DATA_PREFIX = "data.";
+
+    /** "data." + sütun adı (sütun adı da NAME kuralına uyar). */
+    public static final Pattern DATA_NAME = Pattern.compile("data\\.[A-Za-z_][A-Za-z0-9_]{0,63}");
+
+    // {{ ad }} — kenarlardaki boşluklara izin var. "$" ile başlayanlar hazır değişkenler, "data." ile başlayanlar
+    // veri seti sütunları. "|" düzenli ifadede "ya da" demek: ya düz ad ya da data.ad.
+    private static final Pattern PLACEHOLDER =
+            Pattern.compile("\\{\\{\\s*(\\$?[A-Za-z_][A-Za-z0-9_]*|data\\.[A-Za-z_][A-Za-z0-9_]*)\\s*}}");
 
     // Değeri yalnızca bir değişkenden oluşan başlık: "{{token}}" veya "Bearer {{token}}".
     private static final Pattern PLACEHOLDER_ONLY = Pattern.compile("^\\s*([A-Za-z]+\\s+)?" + PLACEHOLDER.pattern() + "\\s*$");
@@ -51,13 +63,26 @@ public final class Variables {
         return SECRET_NAME.matcher(name).find();
     }
 
+    /** {{data.x}} gibi veri seti sütununa başvuran bir ad mı? */
+    public static boolean isDataName(String name) {
+        return name.startsWith(DATA_PREFIX);
+    }
+
+    /** "data.amount" → "amount" */
+    public static String dataColumn(String name) {
+        return name.substring(DATA_PREFIX.length());
+    }
+
     /**
      * Kullanıcının çalıştırırken girdiği değişkenleri denetler (tek test ve senaryo çalıştırma ortak).
      * Geçersiz ad, boş ya da çok uzun değer → 400.
+     *
+     * "data.amount" gibi adlar da kabul edilir: {{data.amount}} kullanan bir test tek başına çalıştırılırken
+     * kullanıcı veri setinin bir satırını elle girebilsin. Senaryoda bu değerleri veri seti satırı ezer.
      */
     public static void checkInput(Map<String, String> variables) {
         variables.forEach((name, value) -> {
-            if (name == null || !NAME.matcher(name).matches()) {
+            if (name == null || !(NAME.matcher(name).matches() || DATA_NAME.matcher(name).matches())) {
                 throw new BadRequestException("Geçersiz değişken adı: '" + name + "'");
             }
             if (value == null) {
@@ -80,6 +105,10 @@ public final class Variables {
         checkInput(defaults);
         Map<String, String> result = new TreeMap<>();
         defaults.forEach((name, value) -> {
+            if (isDataName(name)) {
+                throw new BadRequestException("'" + name + "' veri setinden gelir, varsayılan olarak girilemez."
+                        + " Senaryoya bu sütunu içeren bir veri seti bağlayın.");
+            }
             if (isSecretName(name)) {
                 throw new BadRequestException("Sır içeren değişken varsayılan olarak kaydedilemez: " + name
                         + ". Bir testte yanıttan çekin ya da çalıştırırken girin.");

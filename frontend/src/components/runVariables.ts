@@ -39,9 +39,17 @@ export function isSecretName(name: string): boolean {
 }
 
 // Metindeki {{ad}} yer tutucularının adları. "g" bayrağı: ilk eşleşmede durma, hepsini bul.
+// Backend'deki Variables.PLACEHOLDER ile aynı: düz ad, $'lı hazır değişken ya da data.sutun (veri seti).
 function namesIn(text: string | null | undefined): string[] {
   if (!text) return []
-  return [...text.matchAll(/\{\{\s*(\$?[A-Za-z_][A-Za-z0-9_]*)\s*}}/g)].map((m) => m[1])
+  return [...text.matchAll(/\{\{\s*(\$?[A-Za-z_][A-Za-z0-9_]*|data\.[A-Za-z_][A-Za-z0-9_]*)\s*}}/g)].map((m) => m[1])
+}
+
+const DATA_PREFIX = 'data.'
+
+// {{data.amount}} gibi, değeri veri setinin satırından gelen bir ad mı?
+export function isDataName(name: string): boolean {
+  return name.startsWith(DATA_PREFIX)
 }
 
 // Bir testin isteğinde kullandığı değişkenler (path, query, başlık, gövde).
@@ -58,6 +66,7 @@ type VariableSource = {
 // kaydedilmeden önce (yeni kayıtta da) hesaplanabilsin diye burada da var.
 // chained = true (senaryo): bir adımın yanıttan çektiği değişken sonraki adımlarda bilinir.
 // chained = false (takım): testler bağımsız, her test sıfırdan başlar.
+// {{data.x}} adları da döner; senaryo/takım için onları çağıran ayıklar (değerleri veri setinden gelir).
 function collectInputs(testCases: VariableSource[], chained: boolean): string[] {
   const inputs = new Set<string>()
   const known = new Set<string>()
@@ -65,28 +74,47 @@ function collectInputs(testCases: VariableSource[], chained: boolean): string[] 
     if (!chained) known.clear()
     const add = (names: string[]) =>
       names.filter((n) => !n.startsWith('$') && !known.has(n)).forEach((n) => inputs.add(n))
-    add([
-      ...Object.values(tc.pathParams).flatMap(namesIn),
-      ...tc.queryParams.flatMap((q) => namesIn(q.value)),
-      ...tc.headers.flatMap((h) => namesIn(h.value)),
-      ...namesIn(tc.body),
-    ])
+    add(requestNames(tc))
     tc.extractions.forEach((e) => known.add(e.variable))
     tc.assertions.forEach((a) => add(namesIn(a.expected)))
   }
   return [...inputs]
 }
 
+// Testin isteğinde (path, query, başlık, gövde) geçen değişken adları.
+function requestNames(tc: VariableSource): string[] {
+  return [
+    ...Object.values(tc.pathParams).flatMap(namesIn),
+    ...tc.queryParams.flatMap((q) => namesIn(q.value)),
+    ...tc.headers.flatMap((h) => namesIn(h.value)),
+    ...namesIn(tc.body),
+  ]
+}
+
 // Tek bir testin dışarıdan istediği değişkenler: isteğinde kullandığı ama kendisinin üretmediği {{ad}}'lar.
 // Ör. "Pet'i sat" gövdesinde {{petId}} var; petId'yi "Pet oluştur" üretir. Tek başına çalışırken bunu
 // kullanıcı girmeli ya da test bir senaryonun içinde çalışmalı. {{$randomInt}} gibi $'lı hazır değişkenler sayılmaz.
+// {{data.amount}} da istenir: tek başına çalışan testte veri setinin bir satırı elle girilir.
 export function testInputs(testCase: VariableSource): string[] {
   return collectInputs([testCase], false)
 }
 
 // Kaydederken varsayılanı girilmesi gerekenler: istenen ve sır olmayan değişkenler (sırlar kaydedilemez).
+// {{data.x}} sayılmaz: onların değeri senaryoya bağlı veri setinden gelir.
 export function requiredDefaults(testCases: VariableSource[], chained: boolean): string[] {
-  return collectInputs(testCases, chained).filter((name) => !isSecretName(name))
+  return collectInputs(testCases, chained).filter((name) => !isSecretName(name) && !isDataName(name))
+}
+
+// Testlerin {{data.x}} ile kullandığı veri seti sütunları, ilk geçtikleri sırayla: ["amount", "currency"].
+// Backend'deki InputVariables.dataColumns'un aynısı.
+export function dataColumnsIn(testCases: VariableSource[]): string[] {
+  const columns = new Set<string>()
+  for (const tc of testCases) {
+    ;[...requestNames(tc), ...tc.assertions.flatMap((a) => namesIn(a.expected))]
+      .filter(isDataName)
+      .forEach((name) => columns.add(name.slice(DATA_PREFIX.length)))
+  }
+  return [...columns]
 }
 
 // Kayıtlı bir senaryo/takım değişken sormadan çalışabilir mi? Varsayılanı eksik olan (sır olmayan) değişkenler.

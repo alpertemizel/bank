@@ -1,5 +1,6 @@
 package com.demir.testhub.scenario;
 
+import com.demir.testhub.dataset.DatasetRef;
 import com.demir.testhub.project.ProjectRef;
 
 import java.time.Instant;
@@ -16,6 +17,8 @@ import java.util.Map;
  * @param inputVariables   çalıştırırken dışarıdan verilmesi gereken değişkenler, adımlarda ilk geçtikleri sırayla:
  *                         adımlarda kullanılıp önceki adımlarca çekilmeyenler (bkz. InputVariables). Çalıştırma
  *                         ekranı bunlar için hazır satır açar; varsayılanı olmayan boş bırakılırsa çalıştırmaz.
+ * @param dataset          bağlı veri seti (V18), yoksa null
+ * @param dataColumns      adımların {{data.x}} ile kullandığı veri seti sütunları, ilk geçtikleri sırayla
  */
 public record ScenarioResponse(
         Long id,
@@ -25,6 +28,8 @@ public record ScenarioResponse(
         List<Step> steps,
         Map<String, String> defaultVariables,
         List<String> inputVariables,
+        DatasetRef dataset,
+        List<String> dataColumns,
         Instant createdAt,
         Instant updatedAt
 ) {

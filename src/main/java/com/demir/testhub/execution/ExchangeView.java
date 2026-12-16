@@ -32,6 +32,15 @@ public record ExchangeView(
         boolean binaryBody
 ) {
 
+    /**
+     * Gövde ve başlıklar atılmış hali: durum kodu, süre, URL ve boyut kalır (dashboard yanıt süresini buradan okur).
+     * body null ve binaryBody false: ekran bunu "gövde saklanmadı" diye gösterir.
+     */
+    public ExchangeView withoutContent() {
+        return new ExchangeView(status, reason, durationMs, method, url, List.of(), List.of(), contentType, null,
+                bodySize, bodyTruncated, false);
+    }
+
     public static ExchangeView from(Execution execution) {
         return from(execution, execution.masker());
     }

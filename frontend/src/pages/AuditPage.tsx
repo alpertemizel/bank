@@ -41,6 +41,8 @@ const targetLabels: Record<AuditTargetType, string> = {
   EXPLORER_REQUEST: 'Explorer isteği',
   RUN_HISTORY: 'Çalıştırma geçmişi',
   REGRESSION_BASELINE: 'Regresyon referansı',
+  SCHEDULE: 'Zamanlama',
+  DATASET: 'Veri seti',
 }
 
 // Denetim kaydı ("/audit"): kim, ne zaman, hangi projede neyi değiştirdi ya da çalıştırdı.

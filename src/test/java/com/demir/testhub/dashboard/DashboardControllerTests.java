@@ -111,6 +111,29 @@ class DashboardControllerTests {
         assertThat(result).bodyJson().extractingPath("$.daily[0].avgResponseMs").isNull();
     }
 
+    // Veri setli senaryoda adım sonuçları iterasyonların içinde. Aynı test bir satırda geçip diğerinde kalırsa
+    // o çalıştırmanın sonucu "kaldı" sayılır.
+    @Test
+    void datasetIterationsCountAsTestResultsAndAFailureWinsWithinTheRun() {
+        save(payHub, RunKind.SCENARIO, 0, at(0, 0), false, """
+                {"steps": [], "iterations": [
+                   {"index": 1, "status": "PASSED", "steps": [
+                      {"testCaseId": %1$d, "result": {"passed": true, "exchange": {"durationMs": 70}}}]},
+                   {"index": 2, "status": "FAILED", "steps": [
+                      {"testCaseId": %1$d, "result": {"passed": false, "exchange": {"durationMs": 90}}}]},
+                   {"index": 3, "status": "SKIPPED", "steps": []}]}
+                """.formatted(t3));
+
+        MvcTestResult result = mvc.get().uri("/api/dashboard?days=30&tz=Europe/Istanbul").exchange();
+
+        assertThat(result).hasStatusOk();
+        // t3 dün tek başına geçmişti; bugünkü veri setli çalıştırmada bir satırda kaldı → artık kalan.
+        assertThat(result).bodyJson().extractingPath("$.tests.passing").isEqualTo(0);
+        assertThat(result).bodyJson().extractingPath("$.tests.failing").isEqualTo(3);
+        // 100, 300, 200, 150, 400, 50, 70, 90 → ortalama 170
+        assertThat(result).bodyJson().extractingPath("$.summary.avgResponseMs").isEqualTo(170);
+    }
+
     @Test
     void previousPeriodOfTheSameLengthIsReturnedForComparison() {
         // 10 gün önce: son 7 günün dışında, ondan önceki 7 günün (7–13 gün önce) içinde

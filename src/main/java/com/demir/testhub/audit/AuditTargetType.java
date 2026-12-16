@@ -15,5 +15,7 @@ public enum AuditTargetType {
     /** Bir testin bir ortamdaki regresyon referansı (target_id: testin id'si) */
     REGRESSION_BASELINE,
     /** Zamanlanmış çalıştırma (bir takımı cron'a göre çalıştıran kayıt) */
-    SCHEDULE
+    SCHEDULE,
+    /** Veri seti (senaryoyu satır satır çalıştıran girdi tablosu) */
+    DATASET
 }

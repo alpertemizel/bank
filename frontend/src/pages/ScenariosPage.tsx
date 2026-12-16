@@ -1,11 +1,13 @@
 import { ArrowDown, ArrowUp, Play, Plus, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { errorMessage } from '../api/client'
+import { listDatasets, type DatasetSummary } from '../api/datasets'
 import type { NameValue } from '../api/explorer'
 import {
   createScenario,
   deleteScenario,
   listScenarios,
+  runCounts,
   runScenario,
   updateScenario,
   type EnvironmentMap,
@@ -20,7 +22,14 @@ import StepProject from '../components/StepProject'
 import TestPicker from '../components/TestPicker'
 import { methodBadgeClass } from '../components/methodBadge'
 import { useWorkspace } from '../components/useWorkspace'
-import { missingDefaults, requiredDefaults, syncRequiredRows, toRecord, toRows } from '../components/runVariables'
+import {
+  dataColumnsIn,
+  missingDefaults,
+  requiredDefaults,
+  syncRequiredRows,
+  toRecord,
+  toRows,
+} from '../components/runVariables'
 import RowEnvironmentSelect from '../components/RowEnvironmentSelect'
 
 // "/scenarios": senaryolar. Testleri sıraya dizip tek seferde çalıştırır. Bir adımın yanıtından çekilen
@@ -29,10 +38,14 @@ import RowEnvironmentSelect from '../components/RowEnvironmentSelect'
 // Adımlar farklı API'lerden (mikroservislerden) olabilir: ör. Auth'tan token al → PayHub'da ödeme yap.
 // Çalıştırırken senaryodaki her proje için ayrı bir ortam seçilir.
 //
+// Senaryoya bir veri seti bağlanabilir: o zaman senaryo veri setinin her satırı için bir kez çalışır (iterasyon) ve
+// adımlar satırın değerlerini {{data.sutunAdi}} ile kullanır.
+//
 // Form tek: editingId === null → yeni senaryo, sayı → o senaryoyu düzenliyor.
 export default function ScenariosPage() {
   const workspace = useWorkspace()
   const [scenarios, setScenarios] = useState<Scenario[]>([])
+  const [datasets, setDatasets] = useState<DatasetSummary[]>([])
   const [error, setError] = useState<string | null>(null)
 
   // Form
@@ -42,6 +55,7 @@ export default function ScenariosPage() {
   const [description, setDescription] = useState('')
   const [stepIds, setStepIds] = useState<number[]>([])
   const [defaults, setDefaults] = useState<NameValue[]>([])
+  const [datasetId, setDatasetId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
 
   // Çalıştırma: Çalıştır'a basınca doğrudan çalışır. Ortam satırdan seçilir, değişkenler senaryonun varsayılanlarıdır.
@@ -64,16 +78,29 @@ export default function ScenariosPage() {
 
   // Adımların dışarıdan istediği değişkenler, kaydetmeden canlı hesaplanır (yeni senaryoda da). Önceki bir adımın
   // yanıttan çektiği değişken (petId, accessToken...) istenmez. Sırlar varsayılan olarak kaydedilemez, listeye girmez.
-  const formInputs = requiredDefaults(
-    stepIds.map((id) => testCaseById.get(id)).filter((tc): tc is TestCase => tc !== undefined),
-    true,
-  )
+  const formSteps = stepIds.map((id) => testCaseById.get(id)).filter((tc): tc is TestCase => tc !== undefined)
+  const formInputs = requiredDefaults(formSteps, true)
   const givenDefaults = toRecord(defaults)
   const formMissing = formInputs.filter((name) => givenDefaults[name] === undefined)
+
+  // Adımların {{data.x}} ile kullandığı sütunlar ve seçili veri setinde bulunmayanlar. Backend de aynısını denetler;
+  // burada kaydetmeden önce gösteriyoruz.
+  const formDataColumns = dataColumnsIn(formSteps)
+  const formDataset = datasets.find((d) => d.id === datasetId) ?? null
+  const formMissingColumns = formDataset ? formDataColumns.filter((c) => !formDataset.columns.includes(c)) : []
+  const datasetProblem =
+    formDataColumns.length > 0 && formDataset === null
+      ? 'Adımlar veri seti değişkeni kullanıyor; bir veri seti seçin.'
+      : formMissingColumns.length > 0
+        ? `Seçili veri setinde şu sütunlar yok: ${formMissingColumns.join(', ')}.`
+        : null
 
   useEffect(() => {
     listScenarios()
       .then(setScenarios)
+      .catch((e) => setError(errorMessage(e)))
+    listDatasets()
+      .then(setDatasets)
       .catch((e) => setError(errorMessage(e)))
   }, [])
 
@@ -95,6 +122,7 @@ export default function ScenariosPage() {
     setDescription('')
     setStepIds([])
     setDefaults([])
+    setDatasetId(null)
     setFormOpen(true)
     setError(null)
   }
@@ -105,6 +133,7 @@ export default function ScenariosPage() {
     setDescription(scenario.description ?? '')
     setStepIds(scenario.steps.map((s) => s.testCaseId))
     setDefaults(toRows(scenario.defaultVariables))
+    setDatasetId(scenario.dataset?.id ?? null)
     setFormOpen(true)
     setError(null)
   }
@@ -136,6 +165,8 @@ export default function ScenariosPage() {
         description: description.trim() === '' ? null : description,
         testCaseIds: stepIds,
         defaultVariables: toRecord(defaults),
+        // Gönderilmezse (null) bağlı veri seti kaldırılır; düzenlerken seçili olanı geri yolluyoruz.
+        datasetId,
       }
       if (editingId === null) {
         await createScenario(body)
@@ -282,9 +313,38 @@ export default function ScenariosPage() {
                 </p>
               )}
 
+              <div className="form-field mb-4">
+                <label htmlFor="scenarioDataset" className="form-label">Veri seti (isteğe bağlı)</label>
+                <select
+                  id="scenarioDataset"
+                  className="form-select sm:w-1/2"
+                  value={datasetId ?? ''}
+                  // <select>'in değeri hep metindir: "" → veri seti yok, diğerleri sayıya çevrilir.
+                  onChange={(e) => setDatasetId(e.target.value === '' ? null : Number(e.target.value))}
+                >
+                  <option value="">Veri seti yok (bir kez çalışır)</option>
+                  {datasets.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} · {d.rowCount} satır
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 mb-0 text-sm text-muted">
+                  {formDataset
+                    ? `Senaryo her satır için bir kez çalışır (${formDataset.rowCount} iterasyon). Sütunlar: ${formDataset.columns.map((c) => `{{data.${c}}}`).join(', ')}`
+                    : 'Seçilirse senaryo veri setinin her satırıyla ayrı ayrı çalışır; adımlar değerleri {{data.sutunAdi}} ile kullanır.'}
+                </p>
+                {formDataColumns.length > 0 && (
+                  <p className="mt-1 mb-0 text-sm text-muted">
+                    Adımların kullandığı sütunlar: {formDataColumns.join(', ')}
+                  </p>
+                )}
+                {datasetProblem && <p className="mt-1 mb-0 text-sm text-danger">{datasetProblem}</p>}
+              </div>
+
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary"
-                  disabled={saving || stepIds.length === 0 || formMissing.length > 0}>
+                  disabled={saving || stepIds.length === 0 || formMissing.length > 0 || datasetProblem !== null}>
                   {saving ? 'Kaydediliyor…' : editingId === null ? 'Senaryoyu kaydet' : 'Kaydet'}
                 </button>
                 <button type="button" className="btn btn-outline-neutral" onClick={closeForm}>Vazgeç</button>
@@ -324,7 +384,10 @@ export default function ScenariosPage() {
                         ? "Ortamı olmayan API var. Önce o API'ye bir ortam ekleyin."
                         : missing.length > 0
                           ? `Varsayılanı olmayan değişken: ${missing.join(', ')}. Düzenle'den girin.`
-                          : null
+                          : scenario.dataset?.rowCount === 0
+                            ? `'${scenario.dataset.name}' veri seti boş. Veri setleri sayfasından satır ekleyin.`
+                            : null
+                    const counts = last ? runCounts(last) : null
                     return (
                       <tr key={scenario.id} className={scenario.id === shownResultId ? 'table-active' : undefined}>
                         <td className="ps-0">
@@ -334,19 +397,25 @@ export default function ScenariosPage() {
                           <div className="mt-1 flex flex-wrap gap-1">
                             {scenario.projects.map((p) => <StepProject key={p.id} name={p.name} />)}
                           </div>
+                          {scenario.dataset && (
+                            <div className="mt-1 text-sm text-muted">
+                              Veri seti: {scenario.dataset.name} · {scenario.dataset.rowCount} iterasyon
+                            </div>
+                          )}
                         </td>
                         <td className="text-sm text-muted">
                           {scenario.steps.map((s) => s.testCaseName).join(' → ')}
                         </td>
                         <td className="whitespace-nowrap">
-                          {last ? (
+                          {last && counts ? (
                             <button
                               type="button"
                               className={`badge ${last.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}
                               onClick={() => setShownResultId(scenario.id)}
                               title="Sonucu göster"
                             >
-                              {last.passed ? 'GEÇTİ' : 'KALDI'} · {last.passedSteps}/{last.totalSteps}
+                              {last.passed ? 'GEÇTİ' : 'KALDI'} · {counts.passed}/{counts.total}
+                              {last.iterations && ' iterasyon'}
                             </button>
                           ) : (
                             <span className="text-muted">—</span>

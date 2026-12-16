@@ -58,6 +58,12 @@ public class Scenario {
     @Column(nullable = false)
     private Map<String, String> defaultVariables = new LinkedHashMap<>();
 
+    // Bağlı veri seti (V18), yoksa null. Bağlıysa senaryo veri setinin her satırı için bir kez çalışır.
+    // @ManyToOne yerine yalnızca id: senaryo paketi veri setinin içini bilmek zorunda değil, gerektiğinde
+    // DatasetService'ten alıyor (testCaseIds ile aynı yaklaşım).
+    @Column(name = "dataset_id")
+    private Long datasetId;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -107,6 +113,14 @@ public class Scenario {
     public void setDefaultVariables(Map<String, String> defaultVariables) {
         // Kopyası: dışarıdan gelen (belki değiştirilemez) Map nesnesi entity'nin içine konmasın.
         this.defaultVariables = new LinkedHashMap<>(defaultVariables);
+    }
+
+    public Long getDatasetId() {
+        return datasetId;
+    }
+
+    public void setDatasetId(Long datasetId) {
+        this.datasetId = datasetId;
     }
 
     public Instant getCreatedAt() {

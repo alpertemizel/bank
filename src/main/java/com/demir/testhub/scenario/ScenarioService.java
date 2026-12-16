@@ -7,6 +7,9 @@ import com.demir.testhub.audit.Changes;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
+import com.demir.testhub.dataset.DatasetRef;
+import com.demir.testhub.dataset.DatasetRows;
+import com.demir.testhub.dataset.DatasetService;
 import com.demir.testhub.project.ProjectNames;
 import com.demir.testhub.project.ProjectRef;
 import com.demir.testhub.testcase.TestCaseResponse;
@@ -22,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -32,6 +36,8 @@ import java.util.TreeSet;
  * - Her adımın testi var olmalı (değilse 404). Aynı test birden fazla adımda olabilir.
  * - Senaryoda kullanılan test silinemez (TestCaseService.delete → 409); testleri senaryoda kullanılan
  *   proje de silinemez (ProjectService.delete → 409).
+ * - Veri seti (V18): adımlar {{data.x}} kullanıyorsa senaryoya bu sütunları içeren bir veri seti bağlanmalı.
+ *   Kaydederken de çalıştırırken de denetlenir: arada veri seti ya da test değişmiş olabilir.
  *
  * Denetim kaydında projeye bağlanmaz (projectId null): senaryo birden çok projeye ait olabilir.
  */
@@ -41,19 +47,25 @@ public class ScenarioService {
 
     private final ScenarioRepository scenarioRepository;
     private final TestCaseService testCaseService;
+    private final DatasetService datasetService;
     private final ProjectNames projectNames;
     private final AuditService auditService;
 
     public ScenarioService(ScenarioRepository scenarioRepository, TestCaseService testCaseService,
-                           ProjectNames projectNames, AuditService auditService) {
+                           DatasetService datasetService, ProjectNames projectNames, AuditService auditService) {
         this.scenarioRepository = scenarioRepository;
         this.testCaseService = testCaseService;
+        this.datasetService = datasetService;
         this.projectNames = projectNames;
         this.auditService = auditService;
     }
 
-    /** Senaryo ve adımlarındaki testlerin tam hali (çalıştırma motoru için). */
-    public record Loaded(ScenarioResponse scenario, List<TestCaseResponse> steps) {
+    /**
+     * Senaryo ve adımlarındaki testlerin tam hali (çalıştırma motoru için).
+     *
+     * @param dataset bağlı veri setinin satırları; bağlı değilse null
+     */
+    public record Loaded(ScenarioResponse scenario, List<TestCaseResponse> steps, DatasetRows dataset) {
 
         /** Adımlardaki projeler, ilk geçtikleri sırayla (her biri için bir ortam seçilecek). */
         public List<Long> projectIds() {
@@ -65,6 +77,8 @@ public class ScenarioService {
          * Senaryonun dışarıdan istediği bir değişken yine de yoksa 400: yarıda "Tanımsız değişken" ile kalıp
          * geçmişe başarısız bir kayıt düşmesindense eksik baştan söylenir. Zamanlama kaydederken de kullanılır.
          *
+         * Veri seti bağlıysa onun da çalışmaya hazır olduğu burada denetlenir (bkz. checkDataset).
+         *
          * @param context hata mesajının başı, ör. "Eksik başlangıç değişkeni"
          */
         public Map<String, String> startingVariables(Map<String, String> given, String context) {
@@ -74,6 +88,7 @@ public class ScenarioService {
             if (!missing.isEmpty()) {
                 throw new BadRequestException(context + ": " + String.join(", ", missing));
             }
+            checkDataset(scenario.dataColumns(), dataset == null ? null : dataset.ref(), true);
             return variables;
         }
     }
@@ -86,7 +101,12 @@ public class ScenarioService {
         scenarios.forEach(s -> allIds.addAll(s.getTestCaseIds()));
         Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(allIds);
         Map<Long, String> names = projectNames.of(testCases.values().stream().map(TestCaseResponse::projectId).toList());
-        return scenarios.stream().map(s -> toResponse(s, testCases, names)).toList();
+        // Veri setleri de tek sorguda.
+        Map<Long, DatasetRef> datasets = datasetService.refsByIds(
+                scenarios.stream().map(Scenario::getDatasetId).filter(Objects::nonNull).distinct().toList());
+        return scenarios.stream()
+                .map(s -> toResponse(s, testCases, names, s.getDatasetId() == null ? null : datasets.get(s.getDatasetId())))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -98,8 +118,9 @@ public class ScenarioService {
     public Loaded load(Long id) {
         Scenario scenario = getScenario(id);
         Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(scenario.getTestCaseIds());
-        return new Loaded(toResponse(scenario, testCases, namesOf(testCases)),
-                scenario.getTestCaseIds().stream().map(testCases::get).toList());
+        DatasetRows dataset = scenario.getDatasetId() == null ? null : datasetService.rowsForRun(scenario.getDatasetId());
+        return new Loaded(toResponse(scenario, testCases, namesOf(testCases), dataset == null ? null : dataset.ref()),
+                scenario.getTestCaseIds().stream().map(testCases::get).toList(), dataset);
     }
 
     public ScenarioResponse create(ScenarioRequest request) {
@@ -108,11 +129,12 @@ public class ScenarioService {
             throw new ConflictException("Bu isimde bir senaryo zaten var: " + name);
         }
         Scenario scenario = new Scenario();
-        Map<Long, TestCaseResponse> testCases = apply(scenario, name, request);
+        Applied applied = apply(scenario, name, request);
         Scenario saved = scenarioRepository.save(scenario);
-        auditService.record(null, AuditAction.CREATE, AuditTargetType.SCENARIO, saved.getId(), name,
-                saved.getTestCaseIds().size() + " adım");
-        return toResponse(saved, testCases, namesOf(testCases));
+        String details = saved.getTestCaseIds().size() + " adım"
+                + (applied.dataset() == null ? "" : "; veri seti: " + applied.dataset().name());
+        auditService.record(null, AuditAction.CREATE, AuditTargetType.SCENARIO, saved.getId(), name, details);
+        return toResponse(saved, applied.testCases(), namesOf(applied.testCases()), applied.dataset());
     }
 
     public ScenarioResponse update(Long id, ScenarioRequest request) {
@@ -125,16 +147,19 @@ public class ScenarioService {
         // List.copyOf: apply() listeyi değiştirmeden önce eski halinin kopyası.
         List<Long> oldIds = List.copyOf(scenario.getTestCaseIds());
         Map<String, String> oldDefaults = Map.copyOf(scenario.getDefaultVariables());
-        Map<Long, TestCaseResponse> testCases = apply(scenario, name, request);
+        Long oldDatasetId = scenario.getDatasetId();
+        Applied applied = apply(scenario, name, request);
         String changes = new Changes()
                 .add("Ad", oldName, name)
                 .add("Test sırası", oldIds, scenario.getTestCaseIds())
                 // Değerler sır değil ama kısa kalsın diye denetim kaydına yalnızca adlar yazılır.
                 .add("Varsayılan değişkenler", new TreeSet<>(oldDefaults.keySet()),
                         new TreeSet<>(scenario.getDefaultVariables().keySet()))
+                .add("Veri seti", datasetLabel(oldDatasetId), datasetLabel(scenario.getDatasetId()))
                 .summary();
         auditService.record(null, AuditAction.UPDATE, AuditTargetType.SCENARIO, id, name, changes);
-        return toResponse(scenarioRepository.saveAndFlush(scenario), testCases, namesOf(testCases));
+        return toResponse(scenarioRepository.saveAndFlush(scenario), applied.testCases(),
+                namesOf(applied.testCases()), applied.dataset());
     }
 
     public void delete(Long id) {
@@ -147,21 +172,74 @@ public class ScenarioService {
         auditService.record(null, AuditAction.DELETE, AuditTargetType.SCENARIO, id, scenario.getName(), null);
     }
 
-    /** İsteği doğrulayıp entity'ye yazar; adımların testlerini de döner (yanıtı kurmak için). */
-    private Map<Long, TestCaseResponse> apply(Scenario scenario, String name, ScenarioRequest request) {
+    /** apply() sonucu: adımların testleri ve (bağlıysa) veri seti; yanıtı kurmak için. */
+    private record Applied(Map<Long, TestCaseResponse> testCases, DatasetRef dataset) {
+    }
+
+    /** İsteği doğrulayıp entity'ye yazar. */
+    private Applied apply(Scenario scenario, String name, ScenarioRequest request) {
         Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(request.testCaseIds());
         for (Long testCaseId : request.testCaseIds()) {
             if (!testCases.containsKey(testCaseId)) {
                 throw new NotFoundException("Test bulunamadı: " + testCaseId);
             }
         }
+        List<TestCaseResponse> steps = request.testCaseIds().stream().map(testCases::get).toList();
+        DatasetRef dataset = null;
+        if (request.datasetId() != null) {
+            dataset = datasetService.refsByIds(List.of(request.datasetId())).get(request.datasetId());
+            if (dataset == null) {
+                throw new NotFoundException("Veri seti bulunamadı: " + request.datasetId());
+            }
+        }
+        // Kaydederken boş veri seti kabul (satırlar sonra eklenebilir); çalıştırırken değil.
+        checkDataset(InputVariables.dataColumns(steps), dataset, false);
+
         scenario.setName(name);
         scenario.setDescription(blankToNull(request.description()));
         scenario.setTestCaseIds(request.testCaseIds());
         scenario.setDefaultVariables(Variables.checkDefaults(request.defaultVariables()));
-        InputVariables.requireDefaults(InputVariables.ofScenario(request.testCaseIds().stream().map(testCases::get).toList()),
-                scenario.getDefaultVariables(), "Senaryonun");
-        return testCases;
+        scenario.setDatasetId(request.datasetId());
+        InputVariables.requireDefaults(InputVariables.ofScenario(steps), scenario.getDefaultVariables(), "Senaryonun");
+        return new Applied(testCases, dataset);
+    }
+
+    /**
+     * Adımların {{data.x}} ile istediği sütunlar veri setinde var mı?
+     *
+     * @param columns      adımların kullandığı sütunlar
+     * @param dataset      bağlı veri seti, yoksa null
+     * @param requireRows  çalıştırmadan önce: veri setinde en az bir satır olmalı
+     */
+    static void checkDataset(List<String> columns, DatasetRef dataset, boolean requireRows) {
+        if (dataset == null) {
+            if (!columns.isEmpty()) {
+                throw new BadRequestException("Adımlar veri seti değişkeni kullanıyor ("
+                        + placeholders(columns) + "). Senaryoya bu sütunları içeren bir veri seti bağlayın.");
+            }
+            return;
+        }
+        List<String> missing = columns.stream().filter(c -> !dataset.columns().contains(c)).toList();
+        if (!missing.isEmpty()) {
+            throw new BadRequestException("'" + dataset.name() + "' veri setinde şu sütunlar yok: "
+                    + String.join(", ", missing) + ". Adımlar bunları " + placeholders(missing) + " olarak kullanıyor.");
+        }
+        if (requireRows && dataset.rowCount() == 0) {
+            throw new BadRequestException("'" + dataset.name() + "' veri seti boş. Çalıştırmak için en az bir satır ekleyin.");
+        }
+    }
+
+    private static String placeholders(List<String> columns) {
+        return String.join(", ", columns.stream().map(c -> "{{" + Variables.DATA_PREFIX + c + "}}").toList());
+    }
+
+    /** Denetim kaydı için veri setinin adı; id'nin kendisi okuyana bir şey söylemez. */
+    private String datasetLabel(Long datasetId) {
+        if (datasetId == null) {
+            return "yok";
+        }
+        DatasetRef ref = datasetService.refsByIds(List.of(datasetId)).get(datasetId);
+        return ref == null ? "#" + datasetId : ref.name();
     }
 
     private Map<Long, String> namesOf(Map<Long, TestCaseResponse> testCases) {
@@ -169,7 +247,7 @@ public class ScenarioService {
     }
 
     private static ScenarioResponse toResponse(Scenario scenario, Map<Long, TestCaseResponse> testCases,
-                                               Map<Long, String> projectNames) {
+                                               Map<Long, String> projectNames, DatasetRef dataset) {
         List<ScenarioResponse.Step> steps = new ArrayList<>();
         // LinkedHashSet: tekrar etmeyen ve eklenme sırasını koruyan küme; projeler adımlardaki sırayla listelenir.
         var projectIds = new LinkedHashSet<Long>();
@@ -183,10 +261,11 @@ public class ScenarioService {
         List<ProjectRef> projects = projectIds.stream()
                 .map(pid -> new ProjectRef(pid, projectNames.get(pid)))
                 .toList();
-        List<String> inputs = InputVariables.ofScenario(ids.stream().map(testCases::get).toList());
+        List<TestCaseResponse> stepTests = ids.stream().map(testCases::get).toList();
         return new ScenarioResponse(scenario.getId(), scenario.getName(), scenario.getDescription(), projects, steps,
                 // TreeMap: JSONB anahtar sırasını korumaz; ekrana hep ada göre sıralı gitsin.
-                new TreeMap<>(scenario.getDefaultVariables()), inputs, scenario.getCreatedAt(), scenario.getUpdatedAt());
+                new TreeMap<>(scenario.getDefaultVariables()), InputVariables.ofScenario(stepTests), dataset,
+                InputVariables.dataColumns(stepTests), scenario.getCreatedAt(), scenario.getUpdatedAt());
     }
 
     private Scenario getScenario(Long id) {

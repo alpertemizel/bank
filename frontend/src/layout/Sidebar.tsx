@@ -6,6 +6,7 @@ import {
   Layers,
   ListOrdered,
   ShieldCheck,
+  Table,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -30,6 +31,7 @@ const navGroups: NavGroup[] = [
       // "/" her adresin başı olduğu için kendi kuralı var: ana sayfa ve API detayı (/projects/3).
       { name: "API'ler", icon: FolderKanban, to: '/', match: (p) => p === '/' || p.startsWith('/projects/') },
       { name: 'Senaryolar', icon: ListOrdered, to: '/scenarios' },
+      { name: 'Veri setleri', icon: Table, to: '/datasets' },
       { name: 'Test setleri', icon: Layers, to: '/test-suites' },
     ],
   },

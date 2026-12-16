@@ -162,6 +162,14 @@ public class TestSuiteService {
                 throw new NotFoundException("Test bulunamadı: " + testCaseId);
             }
         }
+        // Veri seti (V18) yalnızca senaryolara bağlanır; takımda {{data.x}}'in değeri hiç gelmez ve test
+        // "Tanımsız değişken" ile kalırdı. Bunu kaydederken söylüyoruz.
+        List<String> dataColumns = InputVariables.dataColumns(request.testCaseIds().stream().map(testCases::get).toList());
+        if (!dataColumns.isEmpty()) {
+            throw new BadRequestException("Test setlerine veri seti bağlanamaz; şu testler veri seti değişkeni kullanıyor: "
+                    + dataColumns.stream().map(c -> "{{" + Variables.DATA_PREFIX + c + "}}").toList()
+                    + ". Bu testleri bir senaryoya ekleyin.");
+        }
         suite.setName(name);
         suite.setDescription(blankToNull(request.description()));
         suite.setTestCaseIds(request.testCaseIds());

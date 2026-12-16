@@ -22,6 +22,8 @@ export type AuditTargetType =
   | 'EXPLORER_REQUEST'
   | 'RUN_HISTORY'
   | 'REGRESSION_BASELINE'
+  | 'SCHEDULE'
+  | 'DATASET'
 
 // projectId: proje sonradan silinmiş olabilir; o zaman proje listesinde karşılığı bulunmaz.
 export type AuditEvent = {

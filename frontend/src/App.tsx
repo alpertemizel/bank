@@ -2,6 +2,7 @@ import { Link, Route, Routes } from 'react-router'
 import Layout from './layout/Layout'
 import AuditPage from './pages/AuditPage'
 import DashboardPage from './pages/DashboardPage'
+import DatasetsPage from './pages/DatasetsPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
 import ProjectsPage from './pages/ProjectsPage'
 import RunHistoryPage from './pages/RunHistoryPage'
@@ -23,6 +24,7 @@ export default function App() {
         <Route path="/projects/:projectId/:tab?" element={<ProjectDetailPage />} />
         {/* Test senaryoları menüsü: projeden bağımsız, birden çok projeyi birleştiren ekranlar. */}
         <Route path="/scenarios" element={<ScenariosPage />} />
+        <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/test-suites" element={<TestSuitesPage />} />
         <Route path="/schedules" element={<SchedulesPage />} />
         <Route path="/runs" element={<RunHistoryPage />} />

@@ -67,6 +67,17 @@ public class TestRunner {
     }
 
     public Outcome run(TestCaseResponse testCase, Environment environment, Map<String, String> inputVariables) {
+        return run(testCase, environment, inputVariables, true);
+    }
+
+    /**
+     * @param regressionCheck false: regresyon kontrolü yapılmaz (sonuçta regression null). Veri setli senaryoda
+     *                        (V18) her satırın girdisi farklı olduğundan yanıtlar da farklıdır; tek bir referans
+     *                        yanıtla karşılaştırmak her satırda yanlış alarm verir, ilk satırın yanıtı da referans
+     *                        olarak kaydedilirdi.
+     */
+    public Outcome run(TestCaseResponse testCase, Environment environment, Map<String, String> inputVariables,
+                       boolean regressionCheck) {
         Instant startedAt = Instant.now();
         Map<String, String> variables = new LinkedHashMap<>(inputVariables);
 
@@ -85,7 +96,7 @@ public class TestRunner {
                 Variables.resolve(testCase.body(), variables, missing));
         if (!missing.isEmpty()) {
             return failed(testCase, environment, startedAt, variables,
-                    "Tanımsız değişken: " + String.join(", ", missing));
+                    "Tanımsız değişken: " + String.join(", ", missing), regressionCheck);
         }
 
         // 2. Gönder
@@ -93,7 +104,7 @@ public class TestRunner {
         try {
             execution = requestExecutor.execute(environment, spec, secretValues(variables));
         } catch (BadRequestException | UpstreamException e) {
-            return failed(testCase, environment, startedAt, variables, e.getMessage());
+            return failed(testCase, environment, startedAt, variables, e.getMessage(), regressionCheck);
         }
         ResponseInspector inspector = new ResponseInspector(execution);
 
@@ -134,7 +145,9 @@ public class TestRunner {
         // 5. Regresyon: yanıtı referans yanıtla karşılaştır (test case'te açıksa). Maskeli yanıt kullanılır;
         //    referans da maskeli saklandığı için iki taraf aynı biçimde karşılaştırılır.
         ExchangeView exchange = ExchangeView.from(execution, masker);
-        RegressionResult regression = regressionService.check(testCase, environment, exchange, passed, startedAt);
+        RegressionResult regression = regressionCheck
+                ? regressionService.check(testCase, environment, exchange, passed, startedAt)
+                : null;
         if (regression != null && regression.failed()) {
             passed = false;
         }
@@ -163,11 +176,11 @@ public class TestRunner {
     }
 
     private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt,
-                           Map<String, String> variables, String error) {
+                           Map<String, String> variables, String error, boolean regressionCheck) {
         log.info("Test çalıştırılamadı: '{}' ortam={} -> {}", testCase.name(), environment.getName(), error);
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
                 environment.getName(), startedAt, false, error, null, List.of(), List.of(),
-                regressionService.check(testCase, environment, null, false, startedAt), null);
+                regressionCheck ? regressionService.check(testCase, environment, null, false, startedAt) : null, null);
         return new Outcome(response, variables);
     }
 

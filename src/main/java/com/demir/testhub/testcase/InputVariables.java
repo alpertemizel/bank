@@ -23,10 +23,26 @@ import java.util.Set;
  * Takımda testler bağımsızdır: her test yalnızca dışarıdan gelenlerle başlar, bir testin çektiği diğerine geçmez.
  *
  * {{$uuid}} gibi hazır değişkenler ($ ile başlar) sayılmaz: değerlerini sistem üretir.
+ * {{data.amount}} gibi veri seti değişkenleri de sayılmaz: değerleri veri setinin satırından gelir
+ * (bkz. dataColumns).
  */
 public final class InputVariables {
 
     private InputVariables() {
+    }
+
+    /**
+     * Testlerin {{data.x}} ile başvurduğu veri seti sütunları, ilk geçtikleri sırayla: ["amount", "currency"].
+     * Senaryoya bağlı veri setinde bu sütunların hepsi olmalı.
+     */
+    public static List<String> dataColumns(List<TestCaseResponse> testCases) {
+        Set<String> columns = new LinkedHashSet<>();
+        for (TestCaseResponse testCase : testCases) {
+            Set<String> names = new LinkedHashSet<>(requestNames(testCase));
+            testCase.assertions().forEach(a -> names.addAll(Variables.namesIn(a.expected())));
+            names.stream().filter(Variables::isDataName).map(Variables::dataColumn).forEach(columns::add);
+        }
+        return List.copyOf(columns);
     }
 
     /** Senaryo: adımlar birbirine bağlı, çekilen değişkenler sonraki adımlara geçer. */
@@ -95,6 +111,7 @@ public final class InputVariables {
     private static void addUnknown(Set<String> names, Set<String> known, Set<String> inputs) {
         names.stream()
                 .filter(name -> !name.startsWith("$"))
+                .filter(name -> !Variables.isDataName(name))
                 .filter(name -> !known.contains(name))
                 .forEach(inputs::add);
     }

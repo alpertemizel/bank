@@ -38,6 +38,16 @@ public record TestRunResponse(
         Long runId
 ) {
 
+    /**
+     * İstek/yanıt gövdeleri ve başlıkları atılmış hali; durum kodu, süre, doğrulama ve çekilen değişken sonuçları
+     * kalır. Veri setli senaryoda (V18) çok sayıda iterasyonun hepsini ayrıntılı saklamamak için.
+     */
+    public TestRunResponse compact() {
+        return new TestRunResponse(testCaseId, projectId, testCaseName, environmentId, environmentName, startedAt,
+                passed, error, exchange == null ? null : exchange.withoutContent(), assertions, extractions,
+                regression, runId);
+    }
+
     TestRunResponse withRunId(Long id) {
         return new TestRunResponse(testCaseId, projectId, testCaseName, environmentId, environmentName, startedAt, passed, error,
                 exchange, assertions, extractions, regression, id);

@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { errorMessage } from '../../api/client'
 import type { TargetStatus } from '../../api/dashboard'
 import type { Environment } from '../../api/environments'
-import { runScenario, type EnvironmentMap, type Scenario, type ScenarioRunResponse } from '../../api/scenarios'
+import { runCounts, runScenario, type EnvironmentMap, type Scenario, type ScenarioRunResponse } from '../../api/scenarios'
 import { runTestSuite, type SuiteRunResponse, type TestSuite } from '../../api/testSuites'
 import { missingInputs } from '../runVariables'
 
@@ -57,13 +57,19 @@ function plan(target: TargetStatus, environmentName: string, defs: Definitions):
   // Toplu çalıştırmada değişken sorulmaz: yalnızca kayıtlı varsayılanlarla çalışabilenler çalışır.
   const missing = missingInputs(definition, [])
   if (missing.length > 0) return { ok: false, reason: `Eksik değişken: ${missing.join(', ')}` }
+  // Boş veri setiyle senaryo çalışamaz (backend de reddeder); atlayıp nedenini gösteriyoruz.
+  if ('dataset' in definition && definition.dataset?.rowCount === 0) {
+    return { ok: false, reason: `'${definition.dataset.name}' veri seti boş` }
+  }
   return { ok: true, environments }
 }
 
 async function runOne(target: TargetStatus, environments: EnvironmentMap): Promise<LiveState> {
   if (target.kind === 'SCENARIO') {
     const r = await runScenario(target.id, environments, {})
-    return { status: 'done', passed: r.passed, passedCount: r.passedSteps, totalCount: r.totalSteps,
+    // Veri setli senaryoda sayılar iterasyon (geçmişteki kayıtla aynı), değilse adım.
+    const counts = runCounts(r)
+    return { status: 'done', passed: r.passed, passedCount: counts.passed, totalCount: counts.total,
       durationMs: r.durationMs, result: { kind: 'SCENARIO', value: r } }
   }
   const r = await runTestSuite(target.id, environments, {})

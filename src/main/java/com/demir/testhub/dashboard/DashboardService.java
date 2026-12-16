@@ -37,8 +37,9 @@ import java.util.Map;
  * gereksiz; veritabanı bunu tek sorguda yapar. JdbcClient: Spring'in düz SQL çalıştırmak için sunduğu
  * sade API. Sonuç satırlarını record'lara biz çeviririz (RowMapper, aşağıdaki lambda'lar).
  *
- * Test sonuçları üç yerde durur: tek test çalıştırması (kind=TEST), takım sonucundaki "results" dizisi
- * ve senaryo sonucundaki "steps[].result". TEST_RESULTS CTE'si üçünü tek bir tabloya açar; böylece
+ * Test sonuçları dört yerde durur: tek test çalıştırması (kind=TEST), takım sonucundaki "results" dizisi
+ * ve senaryo sonucundaki "steps[].result" ile "iterations[].steps[].result" (veri setli senaryo). TEST_RESULTS CTE'si
+ * hepsini tek bir tabloya açar; böylece
  * "bu testin son durumu" ve "yanıt süreleri" nasıl çalıştırıldığından bağımsız hesaplanır.
  */
 @Service
@@ -69,6 +70,10 @@ public class DashboardService {
     // farklı ortamlarda çalışır). Eski kayıtlarda bu alanlar yok; COALESCE ile kaydın kendi değerine düşülür.
     // En sonda proje filtresi TEST SONUCUNA uygulanır: PayHub'ın dashboard'unda çok projeli senaryonun yalnızca
     // PayHub adımları sayılır.
+    //
+    // Veri setli senaryoda (V18) adımlar "iterations[].steps[]" içinde; dördüncü kısım onları açar, her iterasyonun
+    // her adımı ayrı bir test sonucu sayılır. Veri setsiz senaryoda "iterations" JSON null'dır ve
+    // jsonb_array_elements null'a hata verir; CASE onu boş diziye ('[]') çevirir.
     private static final String TEST_RESULTS = RUNS + """
             , all_test_results AS (
                 SELECT r.id AS run_id, r.project_id, r.target_id AS test_case_id, r.environment_name,
@@ -89,6 +94,17 @@ public class DashboardService {
                        r.started_at, (s -> 'result' ->> 'passed')::boolean,
                        (s -> 'result' -> 'exchange' ->> 'durationMs')::bigint
                 FROM runs r CROSS JOIN LATERAL jsonb_array_elements(r.result -> 'steps') s
+                WHERE r.kind = 'SCENARIO' AND jsonb_typeof(s -> 'result') = 'object'
+                UNION ALL
+                SELECT r.id, COALESCE((s -> 'result' ->> 'projectId')::bigint, r.project_id),
+                       (s ->> 'testCaseId')::bigint,
+                       COALESCE(s -> 'result' ->> 'environmentName', r.environment_name),
+                       r.started_at, (s -> 'result' ->> 'passed')::boolean,
+                       (s -> 'result' -> 'exchange' ->> 'durationMs')::bigint
+                FROM runs r
+                     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.result -> 'iterations') = 'array'
+                                                                  THEN r.result -> 'iterations' ELSE '[]'::jsonb END) i
+                     CROSS JOIN LATERAL jsonb_array_elements(i -> 'steps') s
                 WHERE r.kind = 'SCENARIO' AND jsonb_typeof(s -> 'result') = 'object'
             ), test_results AS (
                 SELECT * FROM all_test_results WHERE :projectId IS NULL OR project_id = :projectId
@@ -224,6 +240,8 @@ public class DashboardService {
     /**
      * Her testin dönemdeki son sonucu. "DISTINCT ON (test_case_id) ... ORDER BY test_case_id, started_at DESC":
      * PostgreSQL'e özgü; her test için sıralamadaki İLK satırı, yani en yeni sonucu bırakır.
+     * Aynı çalıştırmada bir test birden çok kez koştuysa (senaryoda iki adım, veri setinde her iterasyon)
+     * "passed ASC" kalan sonucu öne alır (false < true): bir satırda bile kaldıysa test kalmış sayılır.
      * Silinmiş testler test_case tablosuyla birleştirilince (JOIN) kendiliğinden elenir.
      */
     private TestStatus testStatus(Params p) {
@@ -232,7 +250,7 @@ public class DashboardService {
                         , latest AS (
                             SELECT DISTINCT ON (test_case_id) test_case_id, passed
                             FROM test_results
-                            ORDER BY test_case_id, started_at DESC, run_id DESC
+                            ORDER BY test_case_id, started_at DESC, run_id DESC, passed ASC
                         )
                         SELECT l.passed
                         FROM test_case tc

@@ -17,6 +17,8 @@ import java.util.Map;
  * @param testCaseIds      adımlar, çalışma sırasıyla. Aynı test birden fazla kez geçebilir.
  * @param defaultVariables varsayılan başlangıç değişkenleri; çalıştırırken girilen değer bunun üzerine yazar.
  *                         Düz metin saklanır: adı token/şifre gibi olan değişken kabul edilmez. Gönderilmezse boş.
+ * @param datasetId        bağlanacak veri seti (V18), yoksa null. Bağlıysa senaryo her satır için bir kez çalışır;
+ *                         adımların {{data.x}} ile kullandığı her sütun veri setinde olmalı.
  */
 public record ScenarioRequest(
 
@@ -33,7 +35,9 @@ public record ScenarioRequest(
         List<@NotNull(message = "Adımda test seçilmeli") Long> testCaseIds,
 
         @Size(max = 100, message = "En fazla 100 varsayılan değişken olabilir")
-        Map<String, String> defaultVariables
+        Map<String, String> defaultVariables,
+
+        Long datasetId
 ) {
 
     public static final int MAX_STEPS = 50;

@@ -1,10 +1,12 @@
 package com.demir.testhub.scenario;
 
 import com.demir.testhub.TestcontainersConfiguration;
+import com.demir.testhub.dataset.DatasetRepository;
 import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentRepository;
 import com.demir.testhub.project.Project;
 import com.demir.testhub.project.ProjectRepository;
+import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -25,6 +27,8 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -51,6 +55,7 @@ class ScenarioControllerTests {
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
     private final ScenarioRepository scenarioRepository;
+    private final DatasetRepository datasetRepository;
 
     private Project auth;
     private Project payHub;
@@ -59,11 +64,13 @@ class ScenarioControllerTests {
 
     @Autowired
     ScenarioControllerTests(MockMvcTester mvc, ProjectRepository projectRepository,
-                            EnvironmentRepository environmentRepository, ScenarioRepository scenarioRepository) {
+                            EnvironmentRepository environmentRepository, ScenarioRepository scenarioRepository,
+                            DatasetRepository datasetRepository) {
         this.mvc = mvc;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.scenarioRepository = scenarioRepository;
+        this.datasetRepository = datasetRepository;
     }
 
     @BeforeAll
@@ -82,6 +89,21 @@ class ScenarioControllerTests {
                 String id = exchange.getRequestURI().getPath().replace("/payments/", "");
                 respond(exchange, 200, "{\"id\": \"" + id + "\", \"status\": \"COMPLETED\"}");
             }
+        });
+        // POST /transfers (veri seti testleri): tutar > 0 ise 201 SUCCESS, değilse 422 INVALID_AMOUNT.
+        // Gelen tutarı ve para birimini yanıtta geri yollar; adım hangi satırın değeriyle gitti, görülsün.
+        server.createContext("/transfers", exchange -> {
+            if (!("Bearer " + TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                respond(exchange, 401, "{\"error\": \"unauthorized\"}");
+                return;
+            }
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            Matcher amount = Pattern.compile("\"amount\"\\s*:\\s*(-?\\d+)").matcher(body);
+            Matcher currency = Pattern.compile("\"currency\"\\s*:\\s*\"(\\w*)\"").matcher(body);
+            long value = amount.find() ? Long.parseLong(amount.group(1)) : 0;
+            String code = value > 0 ? "SUCCESS" : "INVALID_AMOUNT";
+            respond(exchange, value > 0 ? 201 : 422, "{\"code\": \"" + code + "\", \"amount\": " + value
+                    + ", \"currency\": \"" + (currency.find() ? currency.group(1) : "") + "\"}");
         });
         server.start();
     }
@@ -102,8 +124,10 @@ class ScenarioControllerTests {
 
     @BeforeEach
     void setUp() {
-        // Senaryolar projeyle birlikte silinmez (V14); önce onları temizliyoruz.
+        // Senaryolar projeyle birlikte silinmez (V14); önce onları temizliyoruz. Veri setleri senaryolardan sonra
+        // (senaryo veri setine başvurur).
         scenarioRepository.deleteAll();
+        datasetRepository.deleteAll();
         projectRepository.deleteAll();
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         auth = projectRepository.save(new Project("Auth", null));
@@ -300,6 +324,150 @@ class ScenarioControllerTests {
 
         assertThat(mvc.delete().uri("/api/projects/{p}/test-cases/{id}", auth.getId(), token))
                 .hasStatus(HttpStatus.NO_CONTENT);
+    }
+
+    // Mimari belgedeki "veriye dayalı test": aynı transfer senaryosu veri setinin her satırıyla bir kez çalışır.
+    @Test
+    void datasetRunsTheScenarioOncePerRow() throws Exception {
+        long datasetId = createDataset("Transfer verileri", TRANSFER_COLUMNS, """
+                [{"amount": "1000", "currency": "KGS", "expectedStatus": "201", "expectedCode": "SUCCESS"},
+                 {"amount": "0", "currency": "KGS", "expectedStatus": "422", "expectedCode": "INVALID_AMOUNT"},
+                 {"amount": "-5", "currency": "KGS", "expectedStatus": "201", "expectedCode": "SUCCESS"},
+                 {"amount": "7", "currency": "USD", "expectedStatus": "201", "expectedCode": "SUCCESS"}]
+                """);
+        long scenarioId = createScenarioWithDataset("Para transferi", datasetId, authenticate(), transfer());
+
+        MvcTestResult result = run(scenarioId, "{}");
+
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.dataset.name").isEqualTo("Transfer verileri");
+        // 3. satırın beklentisi yanlış (eksi tutar reddedilir): o iterasyon kalır ama diğerleri yine çalışır.
+        assertThat(result).bodyJson().extractingPath("$.passed").isEqualTo(false);
+        assertThat(result).bodyJson().extractingPath("$.passedIterations").isEqualTo(3);
+        assertThat(result).bodyJson().extractingPath("$.totalIterations").isEqualTo(4);
+        assertThat(result).bodyJson().extractingPath("$.iterations[2].status").isEqualTo("FAILED");
+        assertThat(result).bodyJson().extractingPath("$.iterations[2].passedSteps").isEqualTo(1);
+        assertThat(result).bodyJson().extractingPath("$.iterations[3].status").isEqualTo("PASSED");
+        // Adım sayıları tüm iterasyonların toplamı: 4 satır × 2 adım, 3. satırda 1 adım kaldı.
+        assertThat(result).bodyJson().extractingPath("$.totalSteps").isEqualTo(8);
+        assertThat(result).bodyJson().extractingPath("$.passedSteps").isEqualTo(7);
+        assertThat(result).bodyJson().extractingPath("$.steps").asArray().isEmpty();
+        // Her iterasyon kendi satırının değerleriyle gitti; negatif durum (2. satır, 422) de beklendiği gibi geçti.
+        assertThat(result).bodyJson().extractingPath("$.iterations[0].data.amount").isEqualTo("1000");
+        assertThat(result).bodyJson().extractingPath("$.iterations[1].status").isEqualTo("PASSED");
+        assertThat(result).bodyJson().extractingPath("$.iterations[3].steps[1].result.exchange.body").asString()
+                .contains("\"currency\": \"USD\"").contains("\"amount\": 7");
+        // Her iterasyon kendi token'ını aldı ve kullandı; token yanıtta hiçbir yerde görünmüyor.
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain(TOKEN);
+
+        // Geçmişte iterasyon sayısıyla görünür ("3/4").
+        Number runId = JsonPath.read(result.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.runId");
+        MvcTestResult history = mvc.get().uri("/api/runs/{id}", runId.longValue()).exchange();
+        assertThat(history).bodyJson().extractingPath("$.summary.passedCount").isEqualTo(3);
+        assertThat(history).bodyJson().extractingPath("$.summary.totalCount").isEqualTo(4);
+        assertThat(history).bodyJson().extractingPath("$.result.iterations.length()").isEqualTo(4);
+    }
+
+    @Test
+    void datasetColumnsAreCheckedWhenSavingAndRunning() {
+        long token = authenticate();
+        long transfer = transfer();
+
+        // Adımlar {{data.amount}} kullanıyor ama veri seti bağlı değil.
+        MvcTestResult noDataset = save("{\"name\": \"V\", \"testCaseIds\": [" + token + ", " + transfer + "]}");
+        assertThat(noDataset).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(noDataset).bodyJson().extractingPath("$.detail").asString().contains("veri seti bağlayın");
+
+        // Veri setinde expectedCode sütunu yok.
+        long partial = createDataset("Eksik", "[\"amount\", \"currency\", \"expectedStatus\"]", "[]");
+        MvcTestResult missingColumn = save("{\"name\": \"V\", \"testCaseIds\": [" + token + ", " + transfer + "],"
+                + " \"datasetId\": " + partial + "}");
+        assertThat(missingColumn).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(missingColumn).bodyJson().extractingPath("$.detail").asString().contains("şu sütunlar yok: expectedCode");
+
+        // Boş veri seti bağlanabilir (satırlar sonra eklenir) ama çalıştırılamaz.
+        long empty = createDataset("Boş", TRANSFER_COLUMNS, "[]");
+        long scenarioId = createScenarioWithDataset("Boş veri", empty, token, transfer);
+        MvcTestResult emptyRun = run(scenarioId, "{}");
+        assertThat(emptyRun).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(emptyRun).bodyJson().extractingPath("$.detail").asString().contains("boş");
+
+        // "data." ile başlayan değişken varsayılan olarak girilemez: değeri veri setinden gelir.
+        MvcTestResult dataDefault = save("{\"name\": \"D\", \"testCaseIds\": [" + token + "],"
+                + " \"defaultVariables\": {\"data.amount\": \"1\"}}");
+        assertThat(dataDefault).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(dataDefault).bodyJson().extractingPath("$.detail").asString().contains("veri setinden gelir");
+
+        // Test setleri veri setiyle çalışmaz; {{data.x}} kullanan test eklenemez.
+        MvcTestResult suite = mvc.post().uri("/api/test-suites")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"Veri setli set\", \"testCaseIds\": [" + transfer + "]}")
+                .exchange();
+        assertThat(suite).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(suite).bodyJson().extractingPath("$.detail").asString().contains("Test setlerine veri seti bağlanamaz");
+    }
+
+    // 1000 satırlık bir çalıştırmanın her yanıtı saklansa geçmiş tablosu şişerdi: ilk 20 iterasyon ve sonrasında
+    // kalanlar ayrıntılı, diğerlerinde yalnızca durum, süre ve doğrulama sonuçları var.
+    @Test
+    void onlyFirstAndFailingIterationsKeepFullDetails() {
+        StringBuilder rows = new StringBuilder("[");
+        for (int i = 1; i <= 22; i++) {
+            // 22. satır 0 tutarlı: 422 döner, SUCCESS beklendiği için kalır.
+            String amount = i == 22 ? "0" : "5";
+            rows.append(i == 1 ? "" : ",").append("{\"amount\": \"").append(amount)
+                    .append("\", \"currency\": \"KGS\", \"expectedStatus\": \"201\", \"expectedCode\": \"SUCCESS\"}");
+        }
+        long datasetId = createDataset("Uzun", TRANSFER_COLUMNS, rows.append("]").toString());
+        long scenarioId = createScenarioWithDataset("Uzun transfer", datasetId, authenticate(), transfer());
+
+        MvcTestResult result = run(scenarioId, "{}");
+
+        assertThat(result).bodyJson().extractingPath("$.passedIterations").isEqualTo(21);
+        assertThat(result).bodyJson().extractingPath("$.iterations[19].detailed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.iterations[19].steps[1].result.exchange.body").isNotNull();
+        // 21. iterasyon geçti ve ilk 20'de değil: gövde yok ama süre ve doğrulamalar duruyor.
+        assertThat(result).bodyJson().extractingPath("$.iterations[20].detailed").isEqualTo(false);
+        assertThat(result).bodyJson().extractingPath("$.iterations[20].steps[1].result.exchange.body").isNull();
+        assertThat(result).bodyJson().extractingPath("$.iterations[20].steps[1].result.exchange.durationMs").isNotNull();
+        assertThat(result).bodyJson().extractingPath("$.iterations[20].steps[1].result.assertions.length()").isEqualTo(2);
+        // 22. iterasyon kaldı: ayrıntılı.
+        assertThat(result).bodyJson().extractingPath("$.iterations[21].detailed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.iterations[21].steps[1].result.exchange.body").isNotNull();
+    }
+
+    private static final String TRANSFER_COLUMNS = "[\"amount\", \"currency\", \"expectedStatus\", \"expectedCode\"]";
+
+    /** Tutar ve para birimi veri setinden gelir; beklenen durum kodu ve sonuç kodu da (negatif testler için). */
+    private long transfer() {
+        return createTest(payHub, """
+                {"name": "Transfer yap", "method": "POST", "path": "/transfers",
+                 "body": "{\\"amount\\": {{data.amount}}, \\"currency\\": \\"{{data.currency}}\\"}",
+                 "headers": [{"name": "Authorization", "value": "Bearer {{accessToken}}"}],
+                 "assertions": [{"type": "STATUS", "operator": "EQUALS", "expected": "{{data.expectedStatus}}"},
+                                {"type": "JSON_PATH", "target": "$.code", "operator": "EQUALS",
+                                 "expected": "{{data.expectedCode}}"}]}
+                """);
+    }
+
+    private long createDataset(String name, String columnsJson, String rowsJson) {
+        MvcTestResult result = mvc.post().uri("/api/datasets")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"" + name + "\", \"columns\": " + columnsJson + ", \"rows\": " + rowsJson + "}")
+                .exchange();
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        return idFrom(result);
+    }
+
+    private long createScenarioWithDataset(String name, long datasetId, long... testCaseIds) {
+        StringBuilder ids = new StringBuilder();
+        for (long id : testCaseIds) {
+            ids.append(ids.isEmpty() ? "" : ",").append(id);
+        }
+        MvcTestResult result = save("{\"name\": \"" + name + "\", \"testCaseIds\": [" + ids + "], \"datasetId\": "
+                + datasetId + "}");
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        return idFrom(result);
     }
 
     private long authenticate() {
