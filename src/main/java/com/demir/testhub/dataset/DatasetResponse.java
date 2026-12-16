@@ -15,6 +15,7 @@ public record DatasetResponse(
         String name,
         String description,
         List<String> columns,
+        Map<String, ColumnType> columnTypes,
         List<Map<String, String>> rows,
         List<String> usedBy,
         Instant createdAt,

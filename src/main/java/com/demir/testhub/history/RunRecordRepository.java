@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 
@@ -17,6 +18,16 @@ import java.time.Instant;
  * eklenince sorguya LIMIT/OFFSET ve ORDER BY'ı kendisi ekler, toplam sayıyı da ayrı bir COUNT ile bulur.
  */
 public interface RunRecordRepository extends JpaRepository<RunRecord, Long> {
+
+    /**
+     * run_record tablosunun id dizisinden (sequence) bir sonraki numara. BIGSERIAL sütunun dizisinin adını
+     * pg_get_serial_sequence bulur. nextval aynı numarayı iki kez vermez; iki çalıştırma aynı anda başlasa da çakışmaz.
+     * @Transactional (salt okunur DEĞİL): Spring Data sorgu metotlarını varsayılan olarak salt okunur transaction'da
+     * çalıştırır; nextval() orada hata verir.
+     */
+    @Transactional
+    @Query(value = "select nextval(pg_get_serial_sequence('run_record', 'id'))", nativeQuery = true)
+    long nextId();
 
     /**
      * Filtrelerin hepsi isteğe bağlı: null verilen filtre uygulanmaz.

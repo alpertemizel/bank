@@ -8,6 +8,8 @@ import {
   listDatasets,
   parseDataset,
   updateDataset,
+  columnTypeLabels,
+  type ColumnType,
   type DatasetSummary,
 } from '../api/datasets'
 import { isSecretName } from '../components/runVariables'
@@ -19,12 +21,41 @@ import { isSecretName } from '../components/runVariables'
 // Düzenleyici tabloyu iki parça tutar: sütun adları (columns) ve hücreler (cells, satır × sütun). Hücreleri
 // sütun adına göre değil SIRAYA göre tutuyoruz; böylece sütunun adı değişince değerleri kaybolmaz.
 // Kaydederken backend'in beklediği {sütun: değer} nesnelerine çevrilir.
+//
+// Her sütunun bir TÜRÜ var (Metin / Sayı / Doğru-Yanlış): JSON gövdede "{{data.amount}}" yazılınca Sayı sütunun değeri
+// tırnaksız (1000), Metin sütununki tırnaklı ("1000") gider. Türler de sütunlar gibi sırayla tutulur (types).
 
 const NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 const MAX_ROWS = 1000
 const MAX_COLUMNS = 50
 // Bir sayfada gösterilen satır sayısı: 1000 satırın hepsi aynı anda çizilse her tuş vuruşu yavaşlardı.
 const PAGE_SIZE = 100
+// JSON'un sayı yazımı (backend TypedValue.isJsonNumber ile aynı): -12, 0, 10.50, 1e5. "007" ve "10,50" sayı değil.
+const JSON_NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/
+
+// Hücre değeri sütunun türüne uyuyor mu? Boş hücre her türde serbest (Sayı/Doğru-Yanlış sütununda null gider).
+function cellFits(value: string, type: ColumnType): boolean {
+  if (value === '' || type === 'TEXT') return true
+  if (type === 'NUMBER') return JSON_NUMBER.test(value)
+  return /^(true|false)$/i.test(value)
+}
+
+// Türüne uymayan hücreler; ilk birkaçı gösterilir (1000 satırda hepsini listelemek okunmazdı).
+function cellProblems(columns: string[], types: ColumnType[], cells: string[][]): string[] {
+  const problems: string[] = []
+  cells.forEach((row, r) =>
+    row.forEach((value, c) => {
+      if (!cellFits(value, types[c] ?? 'TEXT')) {
+        problems.push(
+          types[c] === 'NUMBER'
+            ? `${r + 1}. satır, "${columns[c]}": "${value}" sayı değil (ondalık ayırıcı nokta: 10.50; binlik ayırıcı yok).`
+            : `${r + 1}. satır, "${columns[c]}": true ya da false olmalı.`,
+        )
+      }
+    }),
+  )
+  return problems.length > 5 ? [...problems.slice(0, 5), `… ve ${problems.length - 5} hücre daha.`] : problems
+}
 
 // Sütun adlarındaki sorunlar; backend de aynı kurallarla reddeder, burada önceden gösteriyoruz.
 function columnProblems(columns: string[]): string[] {
@@ -53,6 +84,7 @@ export default function DatasetsPage() {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [columns, setColumns] = useState<string[]>([])
+  const [types, setTypes] = useState<ColumnType[]>([])
   const [cells, setCells] = useState<string[][]>([])
   const [page, setPage] = useState(0)
   const [saving, setSaving] = useState(false)
@@ -60,7 +92,7 @@ export default function DatasetsPage() {
   // Gizli <input type="file">'a erişmek için. useRef: çizimler arasında aynı kalan bir "kutu"; DOM öğesini tutar.
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const problems = columnProblems(columns)
+  const problems = [...columnProblems(columns), ...cellProblems(columns, types, cells)]
   const pageCount = Math.max(1, Math.ceil(cells.length / PAGE_SIZE))
   const pageStart = page * PAGE_SIZE
 
@@ -81,6 +113,7 @@ export default function DatasetsPage() {
     setDescription('')
     // Boş tablo yerine örnek bir başlangıç: kullanıcı neyi doldurduğunu hemen görsün.
     setColumns(['amount', 'currency'])
+    setTypes(['NUMBER', 'TEXT'])
     setCells([['', '']])
     setPage(0)
     setFormOpen(true)
@@ -94,6 +127,7 @@ export default function DatasetsPage() {
       setName(dataset.name)
       setDescription(dataset.description ?? '')
       setColumns(dataset.columns)
+      setTypes(dataset.columns.map((c) => dataset.columnTypes[c] ?? 'TEXT'))
       setCells(dataset.rows.map((row) => dataset.columns.map((c) => row[c] ?? '')))
       setPage(0)
       setFormOpen(true)
@@ -116,11 +150,13 @@ export default function DatasetsPage() {
 
   function addColumn() {
     setColumns([...columns, ''])
+    setTypes([...types, 'TEXT'])
     setCells(cells.map((row) => [...row, '']))
   }
 
   function removeColumn(index: number) {
     setColumns(columns.filter((_, i) => i !== index))
+    setTypes(types.filter((_, i) => i !== index))
     setCells(cells.map((row) => row.filter((_, i) => i !== index)))
   }
 
@@ -156,6 +192,7 @@ export default function DatasetsPage() {
       // backend'e yalnızca metni gider.
       const content = await parseDataset(format, await file.text())
       setColumns(content.columns)
+      setTypes(content.columns.map((c) => content.columnTypes[c] ?? 'TEXT'))
       setCells(content.rows.map((row) => content.columns.map((c) => row[c] ?? '')))
       setPage(0)
       if (name.trim() === '') setName(file.name.replace(/\.[^.]+$/, ''))
@@ -178,6 +215,7 @@ export default function DatasetsPage() {
         columns: names,
         // Satır dizisini {sütun: değer} nesnelerine çevir: ["1000", "KGS"] → {amount: "1000", currency: "KGS"}.
         rows: cells.map((row) => Object.fromEntries(names.map((c, i) => [c, row[i] ?? '']))),
+        columnTypes: Object.fromEntries(names.map((c, i) => [c, types[i] ?? 'TEXT'])),
       }
       if (editingId === null) {
         await createDataset(body)
@@ -295,6 +333,16 @@ export default function DatasetsPage() {
                               <X size={14} />
                             </button>
                           </div>
+                          <select
+                            className="form-select form-select-sm mt-1 font-normal"
+                            value={types[c] ?? 'TEXT'}
+                            onChange={(e) => setTypes(types.map((t, i) => (i === c ? (e.target.value as ColumnType) : t)))}
+                            aria-label={`${column || c + 1} sütununun türü`}
+                          >
+                            {Object.entries(columnTypeLabels).map(([value, label]) => (
+                              <option key={value} value={value}>{label}</option>
+                            ))}
+                          </select>
                         </th>
                       ))}
                       <th scope="col" className="w-10">
@@ -314,7 +362,7 @@ export default function DatasetsPage() {
                           {row.map((value, c) => (
                             <td key={c}>
                               <input
-                                className="form-control form-control-sm font-mono"
+                                className={`form-control form-control-sm font-mono ${cellFits(value, types[c] ?? 'TEXT') ? '' : 'is-invalid'}`}
                                 value={value}
                                 onChange={(e) => setCell(r, c, e.target.value)}
                                 aria-label={`${r + 1}. satır, ${columns[c] || `${c + 1}. sütun`}`}
@@ -401,7 +449,13 @@ export default function DatasetsPage() {
                       </td>
                       <td className="text-sm">
                         <div className="flex flex-wrap gap-1">
-                          {dataset.columns.map((c) => <code key={c}>{c}</code>)}
+                          {/* Metin dışındaki türler adın yanında: "amount · Sayı". */}
+                          {dataset.columns.map((c) => {
+                            const type = dataset.columnTypes[c] ?? 'TEXT'
+                            return (
+                              <code key={c}>{type === 'TEXT' ? c : `${c} · ${columnTypeLabels[type]}`}</code>
+                            )
+                          })}
                         </div>
                       </td>
                       <td className="text-end tabular-nums">{dataset.rowCount}</td>

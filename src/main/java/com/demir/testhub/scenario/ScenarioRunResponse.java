@@ -54,15 +54,16 @@ public record ScenarioRunResponse(
     public enum StepStatus { PASSED, FAILED, SKIPPED }
 
     /**
+     * @param key    adımın anahtarı (V19); eski kayıtlarda (Faz 2 öncesi geçmiş) yok, null
      * @param result adımın test sonucu (TestRunResponse ile aynı); SKIPPED adımlarda null
      */
-    public record StepResult(int position, Long testCaseId, String testCaseName, Long projectId, String projectName,
-                             StepStatus status, TestRunResponse result) {
+    public record StepResult(int position, String key, Long testCaseId, String testCaseName, Long projectId,
+                             String projectName, StepStatus status, TestRunResponse result) {
 
         /** İstek/yanıt gövdeleri ve başlıkları atılmış hali (bkz. IterationResult.detailed). */
         StepResult compact() {
-            return result == null ? this : new StepResult(position, testCaseId, testCaseName, projectId, projectName,
-                    status, result.compact());
+            return result == null ? this : new StepResult(position, key, testCaseId, testCaseName, projectId,
+                    projectName, status, result.compact());
         }
     }
 

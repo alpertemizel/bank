@@ -147,6 +147,16 @@ public class TestCaseService {
         testCase.setExtractions(AssertionRules.normalizeExtractions(request.extractions()));
         testCase.setRegressionEnabled(Boolean.TRUE.equals(request.regressionEnabled()));
         testCase.setRegressionIgnorePaths(IgnorePath.normalize(request.regressionIgnorePaths()));
+        checkPlaceholders(testCase);
+    }
+
+    /** Değer alanlarındaki {{...}} yer tutucuları geçerli mi (bilinmeyen kapsam, fonksiyon...)? Değilse 400. */
+    private static void checkPlaceholders(TestCase testCase) {
+        testCase.getPathParams().forEach((name, value) -> Variables.checkPlaceholders(value, "Path parametresi " + name));
+        testCase.getQueryParams().forEach(q -> Variables.checkPlaceholders(q.value(), "Query parametresi " + q.name()));
+        testCase.getHeaders().forEach(h -> Variables.checkPlaceholders(h.value(), "Başlık " + h.name()));
+        Variables.checkPlaceholders(testCase.getBody(), "Gövde");
+        testCase.getAssertions().forEach(a -> Variables.checkPlaceholders(a.expected(), "Doğrulama (" + a.type() + ")"));
     }
 
     private ApiEndpoint findEndpoint(Long projectId, Long endpointId) {

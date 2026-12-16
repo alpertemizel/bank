@@ -141,6 +141,51 @@ class DatasetControllerTests {
     }
 
     @Test
+    void columnTypesAreValidatedAndReturned() {
+        MvcTestResult created = save("""
+                {"name": "Türlü", "columns": ["amount", "active", "currency"],
+                 "columnTypes": {"amount": "NUMBER", "active": "BOOLEAN"},
+                 "rows": [{"amount": "10.50", "active": "TRUE", "currency": "KGS"}, {"amount": "", "active": "false"}]}
+                """);
+
+        assertThat(created).hasStatus(HttpStatus.CREATED);
+        // Türü verilmeyen sütun Metin; doğru/yanlış değerleri küçük harfe çevrilir; boş hücre her türde serbest.
+        assertThat(created).bodyJson().extractingPath("$.columnTypes")
+                .isEqualTo(java.util.Map.of("amount", "NUMBER", "active", "BOOLEAN", "currency", "TEXT"));
+        assertThat(created).bodyJson().extractingPath("$.rows[0].active").isEqualTo("true");
+        assertThat(mvc.get().uri("/api/datasets")).bodyJson().extractingPath("$[0].columnTypes.amount").isEqualTo("NUMBER");
+
+        assertBadRequest("""
+                {"name": "a", "columns": ["amount"], "columnTypes": {"amount": "NUMBER"}, "rows": [{"amount": "10,50"}]}""",
+                "Ondalık ayırıcı nokta olmalı");
+        assertBadRequest("""
+                {"name": "a", "columns": ["amount"], "columnTypes": {"amount": "NUMBER"}, "rows": [{"amount": "007"}]}""",
+                "'007' sayı değil");
+        assertBadRequest("""
+                {"name": "a", "columns": ["ok"], "columnTypes": {"ok": "BOOLEAN"}, "rows": [{"ok": "evet"}]}""",
+                "true ya da false");
+        assertBadRequest("""
+                {"name": "a", "columns": ["a"], "columnTypes": {"b": "NUMBER"}}""", "Türü verilen sütun tabloda yok");
+    }
+
+    @Test
+    void jsonImportInfersColumnTypes() {
+        MvcTestResult result = parse("JSON", """
+                [{"amount": 1000, "active": true, "currency": "KGS", "mixed": 1, "empty": null},
+                 {"amount": 10.5, "active": false, "currency": "USD", "mixed": "x", "empty": null}]""");
+
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.columnTypes.amount").isEqualTo("NUMBER");
+        assertThat(result).bodyJson().extractingPath("$.columnTypes.active").isEqualTo("BOOLEAN");
+        assertThat(result).bodyJson().extractingPath("$.columnTypes.currency").isEqualTo("TEXT");
+        // Satırlara göre türü değişen sütun ve hep boş olan sütun Metin.
+        assertThat(result).bodyJson().extractingPath("$.columnTypes.mixed").isEqualTo("TEXT");
+        assertThat(result).bodyJson().extractingPath("$.columnTypes.empty").isEqualTo("TEXT");
+        // CSV'de tür bilgisi yok: hepsi Metin.
+        assertThat(parse("CSV", "amount\n1000")).bodyJson().extractingPath("$.columnTypes.amount").isEqualTo("TEXT");
+    }
+
+    @Test
     void datasetUsedByScenarioCannotBeDeleted() {
         long datasetId = idFrom(save("{\"name\": \"Kullanılan\", \"columns\": [\"a\"], \"rows\": [{\"a\": \"1\"}]}"));
         Project project = projectRepository.save(new Project("Veri seti API", null));

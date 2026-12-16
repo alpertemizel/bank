@@ -58,7 +58,7 @@ public class DatasetService {
         Map<Long, List<String>> usages = usagesOf(datasets.stream().map(Dataset::getId).toList());
         return datasets.stream()
                 .map(d -> new DatasetSummary(d.getId(), d.getName(), d.getDescription(), d.getColumns(),
-                        d.getRows().size(), usages.getOrDefault(d.getId(), List.of()), d.getUpdatedAt()))
+                        typesOf(d), d.getRows().size(), usages.getOrDefault(d.getId(), List.of()), d.getUpdatedAt()))
                 .toList();
     }
 
@@ -82,7 +82,8 @@ public class DatasetService {
     public DatasetRows rowsForRun(Long id) {
         Dataset dataset = getDataset(id);
         DatasetContent content = contentOf(dataset);
-        return new DatasetRows(dataset.getId(), dataset.getName(), content.columns(), content.rows());
+        return new DatasetRows(dataset.getId(), dataset.getName(), content.columns(), content.columnTypes(),
+                content.rows());
     }
 
     public DatasetResponse create(DatasetRequest request) {
@@ -106,11 +107,13 @@ public class DatasetService {
         }
         String oldName = dataset.getName();
         List<String> oldColumns = List.copyOf(dataset.getColumns());
+        String oldTypes = typeLabel(typesOf(dataset));
         int oldRowCount = dataset.getRows().size();
         apply(dataset, name, request);
         String changes = new Changes()
                 .add("Ad", oldName, name)
                 .add("Sütunlar", oldColumns, dataset.getColumns())
+                .add("Sütun türleri", oldTypes, typeLabel(typesOf(dataset)))
                 .add("Satır sayısı", oldRowCount, dataset.getRows().size())
                 .summary();
         auditService.record(null, AuditAction.UPDATE, AuditTargetType.DATASET, id, name, changes);
@@ -160,7 +163,8 @@ public class DatasetService {
             }
             rows.add(row);
         }
-        return DatasetRules.normalize(columns, rows);
+        // CSV'de tür bilgisi yok: hepsi metin. Kullanıcı ekranda sütunun türünü "Sayı" yapabilir.
+        return DatasetRules.normalize(columns, null, rows);
     }
 
     private DatasetContent parseJson(String content) {
@@ -175,6 +179,10 @@ public class DatasetService {
         }
         // Sütunlar: nesnelerde ilk geçtikleri sırayla. Bir nesnede olmayan sütun o satırda boş kalır.
         Set<String> columns = new LinkedHashSet<>();
+        // Sütunun türü JSON'daki değerlerden çıkarılır: dolu değerlerin HEPSİ sayıysa NUMBER, hepsi true/false ise
+        // BOOLEAN, karışıksa (ya da hiç dolu değer yoksa) TEXT. null değerler türü etkilemez.
+        Map<String, ColumnType> types = new LinkedHashMap<>();
+        Set<String> mixed = new LinkedHashSet<>();
         List<Map<String, String>> rows = new ArrayList<>();
         for (int i = 0; i < root.size(); i++) {
             JsonNode item = root.get(i);
@@ -184,12 +192,29 @@ public class DatasetService {
             }
             Map<String, String> row = new LinkedHashMap<>();
             for (Map.Entry<String, JsonNode> field : item.properties()) {
-                columns.add(field.getKey());
-                row.put(field.getKey(), text(field.getValue(), rowNumber, field.getKey()));
+                String column = field.getKey();
+                columns.add(column);
+                row.put(column, text(field.getValue(), rowNumber, column));
+                ColumnType type = typeOf(field.getValue());
+                if (type != null && types.putIfAbsent(column, type) != null && types.get(column) != type) {
+                    mixed.add(column);
+                }
             }
             rows.add(row);
         }
-        return DatasetRules.normalize(List.copyOf(columns), rows);
+        mixed.forEach(column -> types.put(column, ColumnType.TEXT));
+        return DatasetRules.normalize(List.copyOf(columns), types, rows);
+    }
+
+    /** JSON değerinin sütun türüne katkısı: sayı → NUMBER, true/false → BOOLEAN, metin → TEXT, null → yok. */
+    private static ColumnType typeOf(JsonNode value) {
+        if (value.isNull()) {
+            return null;
+        }
+        if (value.isNumber()) {
+            return ColumnType.NUMBER;
+        }
+        return value.isBoolean() ? ColumnType.BOOLEAN : ColumnType.TEXT;
     }
 
     /** Hücre değeri metin olarak: sayı ve true/false yazıldığı gibi, null boş metin. İç içe nesne/dizi olmaz. */
@@ -212,7 +237,7 @@ public class DatasetService {
         dataset.setName(name);
         dataset.setDescription(request.description() == null || request.description().isBlank()
                 ? null : request.description().trim());
-        dataset.setContent(DatasetRules.normalize(request.columns(), request.rows()));
+        dataset.setContent(DatasetRules.normalize(request.columns(), request.columnTypes(), request.rows()));
     }
 
     /** Senaryo adları, veri seti id'sine göre gruplanmış. */
@@ -230,7 +255,7 @@ public class DatasetService {
         List<String> usedBy = dataset.getId() == null ? List.of()
                 : usagesOf(List.of(dataset.getId())).getOrDefault(dataset.getId(), List.of());
         return new DatasetResponse(dataset.getId(), dataset.getName(), dataset.getDescription(), content.columns(),
-                content.rows(), usedBy, dataset.getCreatedAt(), dataset.getUpdatedAt());
+                content.columnTypes(), content.rows(), usedBy, dataset.getCreatedAt(), dataset.getUpdatedAt());
     }
 
     private static DatasetRef toRef(Dataset dataset) {
@@ -249,7 +274,26 @@ public class DatasetService {
             columns.forEach(c -> result.put(c, row.getOrDefault(c, "")));
             return result;
         };
-        return new DatasetContent(columns, dataset.getRows().stream().map(ordered).toList());
+        return new DatasetContent(columns, typesOf(dataset), dataset.getRows().stream().map(ordered).toList());
+    }
+
+    /**
+     * Her sütunun türü, sütun sırasıyla. V19'dan önce kaydedilen veri setlerinde tür yazılı değil ({}): hepsi TEXT.
+     * (JSONB'den okunan enum'lar Hibernate'in JSON çevirisiyle ColumnType'a döner.)
+     */
+    private static Map<String, ColumnType> typesOf(Dataset dataset) {
+        Map<String, ColumnType> result = new LinkedHashMap<>();
+        dataset.getColumns().forEach(c -> result.put(c, dataset.getColumnTypes().getOrDefault(c, ColumnType.TEXT)));
+        return result;
+    }
+
+    // Denetim kaydı için yalnızca metin olmayan sütunlar: "amount: NUMBER". Hepsi metinse "hepsi metin".
+    private static String typeLabel(Map<String, ColumnType> types) {
+        String typed = types.entrySet().stream()
+                .filter(e -> e.getValue() != ColumnType.TEXT)
+                .map(e -> e.getKey() + ": " + e.getValue())
+                .collect(Collectors.joining(", "));
+        return typed.isEmpty() ? "hepsi metin" : typed;
     }
 
     private Dataset getDataset(Long id) {

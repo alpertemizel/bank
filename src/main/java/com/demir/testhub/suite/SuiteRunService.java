@@ -2,17 +2,22 @@ package com.demir.testhub.suite;
 
 import com.demir.testhub.environment.EnvironmentChoice;
 import com.demir.testhub.environment.EnvironmentService;
+import com.demir.testhub.environment.EnvironmentVariableService;
 import com.demir.testhub.environment.ProjectEnvironment;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
 import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
+import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.Variables;
 import com.demir.testhub.testrun.MultiProjectRunRequest;
 import com.demir.testhub.testrun.TestRunResponse;
 import com.demir.testhub.testrun.TestRunner;
+import com.demir.testhub.variable.EnvironmentValues;
+import com.demir.testhub.variable.RunInfo;
+import com.demir.testhub.variable.VariableContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -46,14 +51,16 @@ public class SuiteRunService {
 
     private final TestSuiteService testSuiteService;
     private final EnvironmentService environmentService;
+    private final EnvironmentVariableService environmentVariableService;
     private final TestRunner testRunner;
     private final RunHistoryService runHistoryService;
     private final RunLimiter runLimiter;
 
     public SuiteRunService(TestSuiteService testSuiteService, EnvironmentService environmentService,
-                           TestRunner testRunner, RunHistoryService runHistoryService, RunLimiter runLimiter) {
+                           EnvironmentVariableService environmentVariableService, TestRunner testRunner, RunHistoryService runHistoryService, RunLimiter runLimiter) {
         this.testSuiteService = testSuiteService;
         this.environmentService = environmentService;
+        this.environmentVariableService = environmentVariableService;
         this.testRunner = testRunner;
         this.runHistoryService = runHistoryService;
         this.runLimiter = runLimiter;
@@ -75,13 +82,19 @@ public class SuiteRunService {
         Variables.checkInput(request.variables());
         // Varsayılanlar + verilenler; eksik varsa burada 400 (zamanlamada ERROR durumu ve bu mesaj).
         Map<String, String> variables = loaded.startingVariables(request.variables(), "Eksik başlangıç değişkeni");
+        List<TestCaseResponse> testCases = loaded.testCases();
+        // {{env.x}} / {{secret.x}} seçilen ortamlarda tanımlı olmalı; değilse burada 400.
+        Map<Long, EnvironmentValues> environmentValues = environmentVariableService.valuesFor(environments.values(),
+                InputVariables.environmentRefs(testCases));
 
         Instant startedAt = Instant.now();
-        List<TestCaseResponse> testCases = loaded.testCases();
         List<TestRunResponse> results = new ArrayList<>();
         String stopReason = null;
         int passedTests = 0;
+        long runId;
         try (RunLimiter.Permit permit = runLimiter.acquire(environments.keySet())) {
+            runId = runHistoryService.reserveId();
+            VariableContext start = VariableContext.start(variables, environmentValues, new RunInfo(runId, 1, startedAt));
             RunLimiter.RunDeadline deadline = runLimiter.startDeadline();
             for (TestCaseResponse testCase : testCases) {
                 // İlk test her zaman çalışır; sonrakilerden önce süre sınırına bakılır.
@@ -89,10 +102,10 @@ public class SuiteRunService {
                     stopReason = deadline.stopReason(testCases.size() - results.size(), "test");
                     break;
                 }
-                // TestRunner girdi haritasını kopyalayarak kullanır; "variables" değişmez,
-                // bu yüzden her test aynı başlangıç değerleriyle çalışır.
+                // Her test başlangıç bağlamının KOPYASIYLA çalışır: bir testin yanıttan çektiği değişken
+                // diğerine geçmez, her test aynı başlangıç değerleriyle başlar.
                 TestRunResponse result = testRunner.run(testCase,
-                        environments.get(testCase.projectId()).environment(), variables).response();
+                        environments.get(testCase.projectId()).environment(), start.copy(), true).response();
                 if (result.passed()) {
                     passedTests++;
                 }
@@ -110,7 +123,7 @@ public class SuiteRunService {
                 passed ? "GEÇTİ" : "KALDI", passedTests, total, durationMs);
         SuiteRunResponse response = new SuiteRunResponse(suite.id(), suite.name(),
                 EnvironmentChoice.from(environments.values()), startedAt, durationMs, passed, passedTests, total, stopReason, results, null);
-        Long runId = runHistoryService.record(NewRun.multiProject(RunKind.SUITE, suite.id(), suite.name(),
+        runHistoryService.record(NewRun.multiProject(runId, RunKind.SUITE, suite.id(), suite.name(),
                 environments.values(), startedAt, durationMs, passed, passedTests, total, response, trigger));
         return response.withRunId(runId);
     }

@@ -6,12 +6,19 @@ import { request } from './client'
 // Bir satır: sütun adı → değer. Değerler hep metin; boş hücre "".
 export type DatasetRow = Record<string, string>
 
+// Sütun türü: değer JSON gövdeye "{{data.x}}" (tırnak içinde, tek başına) yazılınca nasıl gider.
+// TEXT → "1000" (metin), NUMBER → 1000 (sayı), BOOLEAN → true. Boş hücre Sayı ve Doğru/Yanlış sütununda null olur.
+export type ColumnType = 'TEXT' | 'NUMBER' | 'BOOLEAN'
+
+export const columnTypeLabels: Record<ColumnType, string> = { TEXT: 'Metin', NUMBER: 'Sayı', BOOLEAN: 'Doğru/Yanlış' }
+
 // Listede bir veri seti: satırların kendisi değil, sayısı gelir.
 export type DatasetSummary = {
   id: number
   name: string
   description: string | null
   columns: string[]
+  columnTypes: Record<string, ColumnType>
   rowCount: number
   // Bu veri setini kullanan senaryoların adları; doluysa silinemez.
   usedBy: string[]
@@ -24,6 +31,7 @@ export type Dataset = {
   name: string
   description: string | null
   columns: string[]
+  columnTypes: Record<string, ColumnType>
   rows: DatasetRow[]
   usedBy: string[]
   createdAt: string
@@ -43,11 +51,15 @@ export type DatasetRequest = {
   description: string | null
   columns: string[]
   rows: DatasetRow[]
+  // Verilmeyen sütun Metin.
+  columnTypes: Record<string, ColumnType>
 }
 
 // İçe aktarma önizlemesinin sonucu: dosyadan okunan tablo (henüz kaydedilmedi).
 export type DatasetContent = {
   columns: string[]
+  // JSON dosyasında değerlerden çıkarılır (sayı → Sayı); CSV'de hepsi Metin.
+  columnTypes: Record<string, ColumnType>
   rows: DatasetRow[]
 }
 

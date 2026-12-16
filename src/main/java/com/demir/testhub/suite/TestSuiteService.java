@@ -170,6 +170,14 @@ public class TestSuiteService {
                     + dataColumns.stream().map(c -> "{{" + Variables.DATA_PREFIX + c + "}}").toList()
                     + ". Bu testleri bir senaryoya ekleyin.");
         }
+        // Adım çıktısı ({{steps.login.accessToken}}, Faz 2) de yalnızca senaryoda var: takımda testler bağımsız,
+        // "önceki adım" yok.
+        List<String> stepRefs = InputVariables.stepRefs(request.testCaseIds().stream().map(testCases::get).toList());
+        if (!stepRefs.isEmpty()) {
+            throw new BadRequestException("Test setlerinde adım çıktısı kullanılamaz; testler bağımsız çalışır. "
+                    + "Şu başvurular yalnızca bir senaryoda anlamlı: "
+                    + stepRefs.stream().map(r -> "{{" + r + "}}").toList() + ". Bu testleri bir senaryoya ekleyin.");
+        }
         suite.setName(name);
         suite.setDescription(blankToNull(request.description()));
         suite.setTestCaseIds(request.testCaseIds());

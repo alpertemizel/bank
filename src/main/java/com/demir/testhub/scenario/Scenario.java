@@ -17,6 +17,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,16 +42,15 @@ public class Scenario {
     @Column(length = 2000)
     private String description;
 
-    // @ElementCollection: ayrı bir entity yazmadan, bu senaryoya ait basit değerlerin listesini
-    // başka bir tabloda (scenario_step) tutar. Her satır: scenario_id + position + test_case_id.
+    // @ElementCollection: ayrı bir entity yazmadan, bu senaryoya ait değerlerin listesini başka bir tabloda
+    // (scenario_step) tutar. Her satır: scenario_id + position + test_case_id + step_key (V19).
     // @OrderColumn: listedeki sırayı "position" sütununa yazar (0, 1, 2...); okurken de o sırayla getirir.
     // Adımda test case nesnesi değil yalnızca id'si duruyor: senaryo paketi test'in içini bilmek zorunda değil,
     // çalıştırırken TestCaseService'ten alıyor.
     @ElementCollection
     @CollectionTable(name = "scenario_step", joinColumns = @JoinColumn(name = "scenario_id"))
     @OrderColumn(name = "position")
-    @Column(name = "test_case_id", nullable = false)
-    private List<Long> testCaseIds = new ArrayList<>();
+    private List<ScenarioStep> steps = new ArrayList<>();
 
     // Varsayılan başlangıç değişkenleri (V15). @JdbcTypeCode(SqlTypes.JSON): Map'i JSONB sütununa JSON olarak
     // yazar/okur; ayrı bir tablo gerekmez. Sır içermez (ScenarioService adı token/şifre olanları reddeder).
@@ -60,7 +60,7 @@ public class Scenario {
 
     // Bağlı veri seti (V18), yoksa null. Bağlıysa senaryo veri setinin her satırı için bir kez çalışır.
     // @ManyToOne yerine yalnızca id: senaryo paketi veri setinin içini bilmek zorunda değil, gerektiğinde
-    // DatasetService'ten alıyor (testCaseIds ile aynı yaklaşım).
+    // DatasetService'ten alıyor (adımlardaki testCaseId ile aynı yaklaşım).
     @Column(name = "dataset_id")
     private Long datasetId;
 
@@ -95,15 +95,21 @@ public class Scenario {
         this.description = description;
     }
 
+    /** Adımlar, çalışma sırasıyla. Değiştirilemez görünüm; değiştirmek için setSteps. */
+    public List<ScenarioStep> getSteps() {
+        return Collections.unmodifiableList(steps);
+    }
+
+    /** Adımların testleri, sırasıyla (aynı test birden çok kez geçebilir). */
     public List<Long> getTestCaseIds() {
-        return testCaseIds;
+        return steps.stream().map(ScenarioStep::testCaseId).toList();
     }
 
     // Listeyi yenisiyle değiştirmek yerine içini güncelliyoruz: Hibernate'in takip ettiği liste nesnesi
     // aynı kalsın, yalnızca değişen adımlar için SQL üretsin.
-    public void setTestCaseIds(List<Long> testCaseIds) {
-        this.testCaseIds.clear();
-        this.testCaseIds.addAll(testCaseIds);
+    public void setSteps(List<ScenarioStep> steps) {
+        this.steps.clear();
+        this.steps.addAll(steps);
     }
 
     public Map<String, String> getDefaultVariables() {

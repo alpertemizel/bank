@@ -216,7 +216,7 @@ class DashboardControllerTests {
     }
 
     private void save(Project project, RunKind kind, long targetId, Instant startedAt, boolean passed, String result) {
-        runRecordRepository.save(new RunRecord(project, kind, targetId, "hedef", null, "DEV", startedAt, 10,
+        runRecordRepository.save(new RunRecord(runRecordRepository.nextId(), project, kind, targetId, "hedef", null, "DEV", startedAt, 10,
                 passed, passed ? 1 : 0, 1, result));
     }
 

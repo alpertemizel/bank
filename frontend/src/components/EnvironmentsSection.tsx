@@ -7,6 +7,7 @@ import {
   type Environment,
 } from '../api/environments'
 import CredentialForm, { authTypeLabels } from './CredentialForm'
+import EnvironmentVariablesForm from './EnvironmentVariablesForm'
 
 type Props = {
   projectId: number
@@ -15,7 +16,7 @@ type Props = {
   onChanged: () => Promise<void>
 }
 
-// Proje sayfasının "Ortamlar" sekmesi: DEV, TEST, UAT... ve her birinin kimlik bilgisi.
+// Proje sayfasının "Ortamlar" sekmesi: DEV, TEST, UAT... ve her birinin kimlik bilgisi ve değişkenleri ({{env.ad}}).
 //
 // Ortam ekleme ve düzenleme için TEK bir form kullanıyoruz:
 // - editingId === null  → form "yeni ortam ekle" modunda
@@ -33,6 +34,9 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
   const [credentialEnvId, setCredentialEnvId] = useState<number | null>(null)
   // Listeden o ortamı bul. Liste yenilenince form da güncel ortam bilgisini görür.
   const credentialEnv = environments.find((env) => env.id === credentialEnvId) ?? null
+  // Değişken formu hangi ortam için açık? Kimlik bilgisi formuyla aynı anda yalnızca biri açık.
+  const [variablesEnvId, setVariablesEnvId] = useState<number | null>(null)
+  const variablesEnv = environments.find((env) => env.id === variablesEnvId) ?? null
 
   function startEdit(environment: Environment) {
     setEditingId(environment.id)
@@ -135,6 +139,7 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
                   <th scope="col" className="ps-0">Ad</th>
                   <th scope="col">Base URL</th>
                   <th scope="col">Kimlik bilgisi</th>
+                  <th scope="col">Değişkenler</th>
                   <th scope="col">Son güncelleme</th>
                   <th scope="col"></th>
                 </tr>
@@ -157,10 +162,26 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
                         <span className="text-muted">Yok</span>
                       )}
                     </td>
+                    {/* İlk üç ad, fazlası "+N"; hepsi üzerine gelince görünür. */}
+                    <td className="text-muted" title={environment.variables.map((v) => v.name).join(', ')}>
+                      {environment.variables.length === 0
+                        ? 'Yok'
+                        : environment.variables.slice(0, 3).map((v) => v.name).join(', ')
+                          + (environment.variables.length > 3 ? ` +${environment.variables.length - 3}` : '')}
+                    </td>
                     <td className="text-muted">{new Date(environment.updatedAt).toLocaleString('tr-TR')}</td>
                     <td className="pe-0 text-end">
-                      <button className="btn btn-text-primary btn-sm" onClick={() => setCredentialEnvId(environment.id)}>
+                      <button className="btn btn-text-primary btn-sm" onClick={() => {
+                        setVariablesEnvId(null)
+                        setCredentialEnvId(environment.id)
+                      }}>
                         Kimlik bilgisi
+                      </button>
+                      <button className="btn btn-text-primary btn-sm" onClick={() => {
+                        setCredentialEnvId(null)
+                        setVariablesEnvId(environment.id)
+                      }}>
+                        Değişkenler
                       </button>
                       <button className="btn btn-text-primary btn-sm" onClick={() => startEdit(environment)}>
                         Düzenle
@@ -174,6 +195,16 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
               </tbody>
             </table>
           </div>
+        )}
+
+        {variablesEnv && (
+          <EnvironmentVariablesForm
+            key={variablesEnv.id}
+            projectId={projectId}
+            environment={variablesEnv}
+            onChanged={onChanged}
+            onClose={() => setVariablesEnvId(null)}
+          />
         )}
 
         {credentialEnv && (

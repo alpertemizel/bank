@@ -156,6 +156,8 @@ function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; f
             >
               <StatusIcon status={step.status} />
               <span className="w-6 text-sm text-muted">{step.position}.</span>
+              {/* Adım anahtarı ({{steps.anahtar.x}}); Faz 2 öncesi geçmiş kayıtlarında yok. */}
+              {step.key && <code className="text-sm text-muted">{step.key}</code>}
               <StepProject name={step.projectName} />
               <span className={step.status === 'SKIPPED' ? 'text-muted' : 'font-semibold'}>{step.testCaseName}</span>
               <span className="text-sm text-muted">{statusLabels[step.status]}</span>

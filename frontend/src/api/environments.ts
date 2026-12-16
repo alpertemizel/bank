@@ -10,8 +10,17 @@ export type Environment = {
   baseUrl: string
   // Kimlik bilgisi yoksa null.
   credential: CredentialSummary | null
+  // Ortam değişkenleri ({{env.ad}}, gizliyse {{secret.ad}}), ada göre sıralı.
+  variables: EnvironmentVariable[]
   createdAt: string
   updatedAt: string
+}
+
+// Ortamın değişkeni. Gizliyse değeri hiç dönmez (null); şifreli saklanır, sonuçlarda maskelenir.
+export type EnvironmentVariable = {
+  name: string
+  secret: boolean
+  value: string | null
 }
 
 // Backend'deki EnvironmentRequest record'unun karşılığı. Hem oluşturma hem güncellemede kullanılır.
@@ -107,4 +116,25 @@ export function saveCredential(projectId: number, environmentId: number, body: C
 
 export function deleteCredential(projectId: number, environmentId: number): Promise<void> {
   return request<void>(`${basePath(projectId)}/${environmentId}/credential`, { method: 'DELETE' })
+}
+
+// --- Değişkenler: /api/projects/{projectId}/environments/{id}/variables ---
+
+// Kaydederken gönderilen değişken. Gizli değişkenin değeri boşsa kayıtlı gizli değer korunur.
+export type EnvironmentVariableInput = {
+  name: string
+  value: string
+  secret: boolean
+}
+
+// Ortamın TÜM değişkenlerini verilen listeyle değiştirir: listede olmayan değişken silinir.
+export function saveVariables(
+  projectId: number,
+  environmentId: number,
+  variables: EnvironmentVariableInput[],
+): Promise<Environment> {
+  return request<Environment>(`${basePath(projectId)}/${environmentId}/variables`, {
+    method: 'PUT',
+    body: JSON.stringify({ variables }),
+  })
 }

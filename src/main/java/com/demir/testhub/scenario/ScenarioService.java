@@ -12,20 +12,25 @@ import com.demir.testhub.dataset.DatasetRows;
 import com.demir.testhub.dataset.DatasetService;
 import com.demir.testhub.project.ProjectNames;
 import com.demir.testhub.project.ProjectRef;
+import com.demir.testhub.testcase.Extraction;
+import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.TestCaseService;
-import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.Variables;
+import com.demir.testhub.variable.VariableRef;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -37,7 +42,11 @@ import java.util.TreeSet;
  * - Senaryoda kullanılan test silinemez (TestCaseService.delete → 409); testleri senaryoda kullanılan
  *   proje de silinemez (ProjectService.delete → 409).
  * - Veri seti (V18): adımlar {{data.x}} kullanıyorsa senaryoya bu sütunları içeren bir veri seti bağlanmalı.
- *   Kaydederken de çalıştırırken de denetlenir: arada veri seti ya da test değişmiş olabilir.
+ * - Adım anahtarı (V19): her adımın senaryoda tekil bir anahtarı var. Bir adım {{steps.login.accessToken}}
+ *   kullanıyorsa "login" anahtarlı adım ONDAN ÖNCE gelmeli ve testi accessToken'ı yanıttan çekmeli.
+ *
+ * Veri seti ve adım başvuruları kaydederken de çalıştırırken de denetlenir: arada test ya da veri seti
+ * değişmiş olabilir (ör. login testinden accessToken çekimi kaldırılmış).
  *
  * Denetim kaydında projeye bağlanmaz (projectId null): senaryo birden çok projeye ait olabilir.
  */
@@ -60,16 +69,25 @@ public class ScenarioService {
         this.auditService = auditService;
     }
 
+    /** Çalıştırılacak bir adım: anahtarı ve testinin tam hali. */
+    public record RunStep(String key, TestCaseResponse testCase) {
+    }
+
     /**
      * Senaryo ve adımlarındaki testlerin tam hali (çalıştırma motoru için).
      *
      * @param dataset bağlı veri setinin satırları; bağlı değilse null
      */
-    public record Loaded(ScenarioResponse scenario, List<TestCaseResponse> steps, DatasetRows dataset) {
+    public record Loaded(ScenarioResponse scenario, List<RunStep> steps, DatasetRows dataset) {
+
+        /** Adımların testleri, sırasıyla. */
+        public List<TestCaseResponse> testCases() {
+            return steps.stream().map(RunStep::testCase).toList();
+        }
 
         /** Adımlardaki projeler, ilk geçtikleri sırayla (her biri için bir ortam seçilecek). */
         public List<Long> projectIds() {
-            return List.copyOf(new LinkedHashSet<>(steps.stream().map(TestCaseResponse::projectId).toList()));
+            return List.copyOf(new LinkedHashSet<>(testCases().stream().map(TestCaseResponse::projectId).toList()));
         }
 
         /**
@@ -77,7 +95,8 @@ public class ScenarioService {
          * Senaryonun dışarıdan istediği bir değişken yine de yoksa 400: yarıda "Tanımsız değişken" ile kalıp
          * geçmişe başarısız bir kayıt düşmesindense eksik baştan söylenir. Zamanlama kaydederken de kullanılır.
          *
-         * Veri seti bağlıysa onun da çalışmaya hazır olduğu burada denetlenir (bkz. checkDataset).
+         * Veri setinin çalışmaya hazır olduğu (checkDataset) ve adım başvurularının hâlâ geçerli olduğu
+         * (checkStepRefs) da burada denetlenir.
          *
          * @param context hata mesajının başı, ör. "Eksik başlangıç değişkeni"
          */
@@ -89,6 +108,7 @@ public class ScenarioService {
                 throw new BadRequestException(context + ": " + String.join(", ", missing));
             }
             checkDataset(scenario.dataColumns(), dataset == null ? null : dataset.ref(), true);
+            checkStepRefs(steps);
             return variables;
         }
     }
@@ -120,7 +140,7 @@ public class ScenarioService {
         Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(scenario.getTestCaseIds());
         DatasetRows dataset = scenario.getDatasetId() == null ? null : datasetService.rowsForRun(scenario.getDatasetId());
         return new Loaded(toResponse(scenario, testCases, namesOf(testCases), dataset == null ? null : dataset.ref()),
-                scenario.getTestCaseIds().stream().map(testCases::get).toList(), dataset);
+                runSteps(scenario.getSteps(), testCases), dataset);
     }
 
     public ScenarioResponse create(ScenarioRequest request) {
@@ -131,7 +151,7 @@ public class ScenarioService {
         Scenario scenario = new Scenario();
         Applied applied = apply(scenario, name, request);
         Scenario saved = scenarioRepository.save(scenario);
-        String details = saved.getTestCaseIds().size() + " adım"
+        String details = saved.getSteps().size() + " adım"
                 + (applied.dataset() == null ? "" : "; veri seti: " + applied.dataset().name());
         auditService.record(null, AuditAction.CREATE, AuditTargetType.SCENARIO, saved.getId(), name, details);
         return toResponse(saved, applied.testCases(), namesOf(applied.testCases()), applied.dataset());
@@ -144,14 +164,14 @@ public class ScenarioService {
             throw new ConflictException("Bu isimde bir senaryo zaten var: " + name);
         }
         String oldName = scenario.getName();
-        // List.copyOf: apply() listeyi değiştirmeden önce eski halinin kopyası.
-        List<Long> oldIds = List.copyOf(scenario.getTestCaseIds());
+        // apply() adımları değiştirmeden önce eski hallerinin özeti (denetim kaydı için).
+        List<String> oldSteps = stepLabels(scenario.getSteps());
         Map<String, String> oldDefaults = Map.copyOf(scenario.getDefaultVariables());
         Long oldDatasetId = scenario.getDatasetId();
         Applied applied = apply(scenario, name, request);
         String changes = new Changes()
                 .add("Ad", oldName, name)
-                .add("Test sırası", oldIds, scenario.getTestCaseIds())
+                .add("Adımlar", oldSteps, stepLabels(scenario.getSteps()))
                 // Değerler sır değil ama kısa kalsın diye denetim kaydına yalnızca adlar yazılır.
                 .add("Varsayılan değişkenler", new TreeSet<>(oldDefaults.keySet()),
                         new TreeSet<>(scenario.getDefaultVariables().keySet()))
@@ -178,13 +198,24 @@ public class ScenarioService {
 
     /** İsteği doğrulayıp entity'ye yazar. */
     private Applied apply(Scenario scenario, String name, ScenarioRequest request) {
-        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(request.testCaseIds());
-        for (Long testCaseId : request.testCaseIds()) {
+        List<ScenarioRequest.StepRequest> requested = request.steps();
+        if (requested.isEmpty()) {
+            throw new BadRequestException("Senaryoda en az bir adım olmalı");
+        }
+        if (requested.size() > ScenarioRequest.MAX_STEPS) {
+            throw new BadRequestException("Bir senaryoda en fazla " + ScenarioRequest.MAX_STEPS + " adım olabilir");
+        }
+        List<Long> ids = requested.stream().map(ScenarioRequest.StepRequest::testCaseId).toList();
+        Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(ids);
+        for (Long testCaseId : ids) {
             if (!testCases.containsKey(testCaseId)) {
                 throw new NotFoundException("Test bulunamadı: " + testCaseId);
             }
         }
-        List<TestCaseResponse> steps = request.testCaseIds().stream().map(testCases::get).toList();
+        List<ScenarioStep> steps = withKeys(requested, testCases);
+        List<RunStep> runSteps = runSteps(steps, testCases);
+        checkStepRefs(runSteps);
+
         DatasetRef dataset = null;
         if (request.datasetId() != null) {
             dataset = datasetService.refsByIds(List.of(request.datasetId())).get(request.datasetId());
@@ -192,16 +223,103 @@ public class ScenarioService {
                 throw new NotFoundException("Veri seti bulunamadı: " + request.datasetId());
             }
         }
+        List<TestCaseResponse> stepTests = runSteps.stream().map(RunStep::testCase).toList();
         // Kaydederken boş veri seti kabul (satırlar sonra eklenebilir); çalıştırırken değil.
-        checkDataset(InputVariables.dataColumns(steps), dataset, false);
+        checkDataset(InputVariables.dataColumns(stepTests), dataset, false);
 
         scenario.setName(name);
         scenario.setDescription(blankToNull(request.description()));
-        scenario.setTestCaseIds(request.testCaseIds());
+        scenario.setSteps(steps);
         scenario.setDefaultVariables(Variables.checkDefaults(request.defaultVariables()));
         scenario.setDatasetId(request.datasetId());
-        InputVariables.requireDefaults(InputVariables.ofScenario(steps), scenario.getDefaultVariables(), "Senaryonun");
+        InputVariables.requireDefaults(InputVariables.ofScenario(stepTests), scenario.getDefaultVariables(), "Senaryonun");
         return new Applied(testCases, dataset);
+    }
+
+    /**
+     * İstenen adımlara anahtarlarını verir. Yazılan anahtar denetlenir (biçim, tekillik); boş bırakılanlar testin
+     * adından üretilir ("Token al" → "tokenAl"), yazılanlarla çakışmayacak şekilde.
+     */
+    private static List<ScenarioStep> withKeys(List<ScenarioRequest.StepRequest> requested,
+                                               Map<Long, TestCaseResponse> testCases) {
+        // Önce yazılan anahtarlar: üretilen bir anahtar, sonradan gelen yazılı bir anahtarı "kapmasın".
+        Set<String> taken = new HashSet<>();
+        for (int i = 0; i < requested.size(); i++) {
+            String key = blankToNull(requested.get(i).key());
+            if (key != null) {
+                StepKeys.check(key, i + 1);
+                // Locale.ROOT: büyük/küçük harf çevirisi dilden bağımsız olsun (Türkçede "I" → "ı" olur).
+                if (!taken.add(key.toLowerCase(Locale.ROOT))) {
+                    throw new BadRequestException("Aynı adım anahtarı iki kez kullanılmış: " + key
+                            + ". Her adımın anahtarı senaryoda tekil olmalı.");
+                }
+            }
+        }
+        List<ScenarioStep> steps = new ArrayList<>();
+        for (ScenarioRequest.StepRequest step : requested) {
+            String key = blankToNull(step.key());
+            if (key == null) {
+                key = StepKeys.suggest(testCases.get(step.testCaseId()).name(), taken);
+                taken.add(key.toLowerCase(Locale.ROOT));
+            }
+            steps.add(new ScenarioStep(step.testCaseId(), key));
+        }
+        return steps;
+    }
+
+    /**
+     * Adımların {{steps.anahtar.degisken}} başvuruları geçerli mi?
+     * - "anahtar" senaryoda bir adım olmalı ve BU adımdan ÖNCE çalışmalı. (Doğrulamaların beklenen değerinde adımın
+     *   kendi anahtarı da olur: yanıt geldikten sonra kendi çektiğini karşılaştırabilir.)
+     * - O adımın testi "degisken"i yanıttan çekmeli (extraction).
+     * Sorunların hepsi tek mesajda: kullanıcı tek tek kaydedip tek tek öğrenmesin.
+     */
+    static void checkStepRefs(List<RunStep> steps) {
+        Map<String, Integer> indexByKey = new HashMap<>();
+        for (int i = 0; i < steps.size(); i++) {
+            indexByKey.put(steps.get(i).key(), i);
+        }
+        List<String> problems = new ArrayList<>();
+        for (int i = 0; i < steps.size(); i++) {
+            RunStep step = steps.get(i);
+            InputVariables.TestRefs refs = InputVariables.refsOf(step.testCase());
+            Set<String> seen = new LinkedHashSet<>();
+            for (VariableRef ref : refs.request()) {
+                checkStepRef(ref, i, false, steps, indexByKey, seen, problems);
+            }
+            for (VariableRef ref : refs.assertions()) {
+                checkStepRef(ref, i, true, steps, indexByKey, seen, problems);
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new BadRequestException("Adım çıktısı başvurusu geçersiz. " + String.join(" ", problems));
+        }
+    }
+
+    private static void checkStepRef(VariableRef ref, int index, boolean inAssertion, List<RunStep> steps,
+                                     Map<String, Integer> indexByKey, Set<String> seen, List<String> problems) {
+        if (ref.kind() != VariableRef.Kind.STEP || !seen.add(ref.raw())) {
+            return;
+        }
+        String where = (index + 1) + ". adım ('" + steps.get(index).testCase().name() + "'): {{" + ref.raw() + "}} ";
+        Integer source = indexByKey.get(ref.stepKey());
+        if (source == null) {
+            problems.add(where + "— senaryoda '" + ref.stepKey() + "' anahtarlı adım yok. Adım anahtarları: "
+                    + String.join(", ", indexByKey.keySet().stream().sorted().toList()) + ".");
+            return;
+        }
+        if (source > index || (source == index && !inAssertion)) {
+            problems.add(where + "— '" + ref.stepKey() + "' adımı " + (source == index ? "bu adımın kendisi" : "bu adımdan sonra")
+                    + " çalışıyor; yalnızca önceki adımların çıktısı kullanılabilir.");
+            return;
+        }
+        TestCaseResponse sourceTest = steps.get(source).testCase();
+        List<String> outputs = sourceTest.extractions().stream().map(Extraction::variable).toList();
+        if (!outputs.contains(ref.name())) {
+            problems.add(where + "— '" + ref.stepKey() + "' adımının testi ('" + sourceTest.name() + "') '"
+                    + ref.name() + "' değişkenini yanıttan çekmiyor"
+                    + (outputs.isEmpty() ? "; hiç değişken çekmiyor." : ". Çektikleri: " + String.join(", ", outputs) + "."));
+        }
     }
 
     /**
@@ -233,6 +351,15 @@ public class ScenarioService {
         return String.join(", ", columns.stream().map(c -> "{{" + Variables.DATA_PREFIX + c + "}}").toList());
     }
 
+    private static List<RunStep> runSteps(List<ScenarioStep> steps, Map<Long, TestCaseResponse> testCases) {
+        return steps.stream().map(s -> new RunStep(s.stepKey(), testCases.get(s.testCaseId()))).toList();
+    }
+
+    // Denetim kaydı için: "login (#4)". Test id'si de yazılır; aynı anahtar başka teste verilmiş olabilir.
+    private static List<String> stepLabels(List<ScenarioStep> steps) {
+        return steps.stream().map(s -> s.stepKey() + " (#" + s.testCaseId() + ")").toList();
+    }
+
     /** Denetim kaydı için veri setinin adı; id'nin kendisi okuyana bir şey söylemez. */
     private String datasetLabel(Long datasetId) {
         if (datasetId == null) {
@@ -251,17 +378,18 @@ public class ScenarioService {
         List<ScenarioResponse.Step> steps = new ArrayList<>();
         // LinkedHashSet: tekrar etmeyen ve eklenme sırasını koruyan küme; projeler adımlardaki sırayla listelenir.
         var projectIds = new LinkedHashSet<Long>();
-        List<Long> ids = scenario.getTestCaseIds();
-        for (int i = 0; i < ids.size(); i++) {
-            TestCaseResponse testCase = testCases.get(ids.get(i));
+        List<ScenarioStep> scenarioSteps = scenario.getSteps();
+        for (int i = 0; i < scenarioSteps.size(); i++) {
+            ScenarioStep step = scenarioSteps.get(i);
+            TestCaseResponse testCase = testCases.get(step.testCaseId());
             projectIds.add(testCase.projectId());
-            steps.add(new ScenarioResponse.Step(i + 1, testCase.id(), testCase.name(), testCase.method(),
-                    testCase.path(), testCase.projectId(), projectNames.get(testCase.projectId())));
+            steps.add(new ScenarioResponse.Step(i + 1, step.stepKey(), testCase.id(), testCase.name(),
+                    testCase.method(), testCase.path(), testCase.projectId(), projectNames.get(testCase.projectId())));
         }
         List<ProjectRef> projects = projectIds.stream()
                 .map(pid -> new ProjectRef(pid, projectNames.get(pid)))
                 .toList();
-        List<TestCaseResponse> stepTests = ids.stream().map(testCases::get).toList();
+        List<TestCaseResponse> stepTests = scenarioSteps.stream().map(s -> testCases.get(s.testCaseId())).toList();
         return new ScenarioResponse(scenario.getId(), scenario.getName(), scenario.getDescription(), projects, steps,
                 // TreeMap: JSONB anahtar sırasını korumaz; ekrana hep ada göre sıralı gitsin.
                 new TreeMap<>(scenario.getDefaultVariables()), InputVariables.ofScenario(stepTests), dataset,

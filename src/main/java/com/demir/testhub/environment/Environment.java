@@ -1,7 +1,9 @@
 package com.demir.testhub.environment;
 
 import com.demir.testhub.project.Project;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -11,11 +13,15 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Bir projenin çalıştığı ortam (DEV, TEST, UAT) ve o ortamın adresi (baseUrl).
@@ -75,6 +81,15 @@ public class Environment {
     @Column(length = 500)
     private String authScope;
 
+    // Ortam değişkenleri (V19): {{env.x}} ve {{secret.x}}. @ElementCollection: ayrı bir entity yazmadan,
+    // environment_variable tablosundaki satırları bu ortamın listesi olarak okur/yazar. Varsayılan olarak LAZY:
+    // ortam okunurken değişkenler hemen çekilmez, getVariables() çağrılınca (transaction içindeyken) çekilir.
+    // @OrderBy: liste hep ada göre sıralı gelsin (ekranda ve denetim kaydında aynı sıra).
+    @ElementCollection
+    @CollectionTable(name = "environment_variable", joinColumns = @JoinColumn(name = "environment_id"))
+    @OrderBy("name")
+    private List<EnvironmentVariable> variables = new ArrayList<>();
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -114,6 +129,17 @@ public class Environment {
 
     public void setBaseUrl(String baseUrl) {
         this.baseUrl = baseUrl;
+    }
+
+    /** Değiştirilemez görünüm; değiştirmek için setVariables (kurallar EnvironmentVariableService'te). */
+    public List<EnvironmentVariable> getVariables() {
+        return Collections.unmodifiableList(variables);
+    }
+
+    // Listeyi yenisiyle değiştirmek yerine içini güncelliyoruz: Hibernate'in takip ettiği liste nesnesi aynı kalsın.
+    public void setVariables(List<EnvironmentVariable> variables) {
+        this.variables.clear();
+        this.variables.addAll(variables);
     }
 
     public AuthType getAuthType() {

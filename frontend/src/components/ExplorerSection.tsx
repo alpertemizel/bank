@@ -15,6 +15,7 @@ import {
 import AssertionsEditor from './AssertionsEditor'
 import RegressionSettings, { ignorePathsFromText } from './RegressionSettings'
 import KeyValueEditor from './KeyValueEditor'
+import VariableGuide from './VariableGuide'
 import ResponseViewer from './ResponseViewer'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
@@ -271,6 +272,7 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
               />
             </div>
           )}
+          <VariableGuide />
         </form>
 
         {/* Kaydetme alanı formun dışında: Enter'a basınca istek gönderilsin, test kaydedilmesin. */}

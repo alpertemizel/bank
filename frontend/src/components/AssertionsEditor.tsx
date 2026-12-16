@@ -165,7 +165,8 @@ export default function AssertionsEditor({ assertions, extractions, onAssertions
       <div>
         <h3 className="mb-1 text-sm font-semibold">Değişken çekme</h3>
         <p className="mb-2 text-xs text-muted">
-          Yanıttaki değeri değişkene yazar; sonraki isteklerde {'{{ad}}'} olarak kullanılır.
+          Yanıttaki değeri değişkene yazar; sonraki isteklerde {'{{ad}}'}, senaryoda{' '}
+          {'{{steps.adimAnahtari.ad}}'} olarak kullanılır.
         </p>
         <div className="flex flex-col gap-2">
           {extractions.map((extraction, index) => (

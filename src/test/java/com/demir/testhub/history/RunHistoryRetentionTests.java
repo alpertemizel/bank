@@ -107,7 +107,7 @@ class RunHistoryRetentionTests {
     }
 
     private RunRecord save(String name, Instant startedAt) {
-        return runRecordRepository.save(new RunRecord(project, RunKind.TEST, 1L, name, null, "DEV", startedAt,
+        return runRecordRepository.save(new RunRecord(runRecordRepository.nextId(), project, RunKind.TEST, 1L, name, null, "DEV", startedAt,
                 10, true, 1, 1, "{}"));
     }
 

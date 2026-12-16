@@ -34,8 +34,11 @@ public record ScenarioResponse(
         Instant updatedAt
 ) {
 
-    /** @param position 1'den başlayan adım numarası (ekranda "1. adım" diye gösterilir) */
-    public record Step(int position, Long testCaseId, String testCaseName, String method, String path,
+    /**
+     * @param position 1'den başlayan adım numarası (ekranda "1. adım" diye gösterilir)
+     * @param key      adımın anahtarı (V19): sonraki adımlar bu adımın çektiklerini {{steps.key.x}} ile kullanır
+     */
+    public record Step(int position, String key, Long testCaseId, String testCaseName, String method, String path,
                        Long projectId, String projectName) {
     }
 }

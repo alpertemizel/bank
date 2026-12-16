@@ -1,6 +1,7 @@
 package com.demir.testhub.testrun;
 
 import com.demir.testhub.execution.Execution;
+import com.demir.testhub.variable.TypedValue;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.InvalidJsonException;
@@ -25,19 +26,21 @@ class ResponseInspector {
      * @param present alan/başlık var mı (JSON'da değeri null olan alan da "var" sayılır)
      * @param value   metin hali; sayılar "10.5", nesne/diziler JSON metni olarak
      * @param problem değer okunamadıysa nedeni (ör. gövde JSON değil); bu durumda doğrulama başarısız
+     * @param typed   değer ve türü (Faz 2): JSONPath ile okunan sayı sayı olarak kalır. Yanıttan çekilen değişken
+     *                sonraki bir JSON gövdede "{{x}}" ile kullanılınca türüyle yazılsın diye. Değer yoksa null.
      */
-    record Actual(boolean present, String value, String problem) {
+    record Actual(boolean present, String value, String problem, TypedValue typed) {
 
         static Actual of(String value) {
-            return new Actual(true, value, null);
+            return new Actual(true, value, null, TypedValue.text(value));
         }
 
         static Actual missing() {
-            return new Actual(false, null, null);
+            return new Actual(false, null, null, null);
         }
 
         static Actual problem(String problem) {
-            return new Actual(false, null, problem);
+            return new Actual(false, null, problem, null);
         }
     }
 
@@ -75,7 +78,8 @@ class ResponseInspector {
         }
         try {
             Object value = document.read(path);
-            return Actual.of(asText(value));
+            String text = asText(value);
+            return new Actual(true, text, null, TypedValue.fromJson(value, text));
         } catch (PathNotFoundException e) {
             return Actual.missing();
         } catch (JsonPathException e) {

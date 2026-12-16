@@ -17,6 +17,8 @@ import java.util.Map;
  * sınırları da söylesin diye orada denetleniyor.
  *
  * @param rows değerler hep metin. Satırda olmayan sütun boş metin sayılır. Gönderilmezse boş tablo.
+ * @param columnTypes sütun → tür (TEXT, NUMBER, BOOLEAN); yazılmayan sütun TEXT. NUMBER sütunun değeri JSON
+ *                    gövdede "{{data.x}}" ile sayı olarak gider. Gönderilmezse hepsi TEXT.
  */
 public record DatasetRequest(
 
@@ -29,11 +31,14 @@ public record DatasetRequest(
 
         List<String> columns,
 
-        List<Map<String, String>> rows
+        List<Map<String, String>> rows,
+
+        Map<String, ColumnType> columnTypes
 ) {
 
     public DatasetRequest {
         columns = columns == null ? List.of() : columns;
         rows = rows == null ? List.of() : rows;
+        columnTypes = columnTypes == null ? Map.of() : columnTypes;
     }
 }

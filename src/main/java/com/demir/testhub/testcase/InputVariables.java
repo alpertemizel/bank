@@ -3,18 +3,23 @@ package com.demir.testhub.testcase;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.outbound.HttpHeader;
 import com.demir.testhub.outbound.QueryParam;
+import com.demir.testhub.variable.Placeholders;
+import com.demir.testhub.variable.VariableRef;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Bir senaryonun ya da takımın DIŞARIDAN istediği değişkenleri bulur: çalıştırmadan önce "musteriNo girilmeli"
- * diyebilmek için.
+ * Testlerin kullandığı değişkenleri kapsamlarına göre toplar: çalıştırmadan önce "musteriNo girilmeli",
+ * "veri setinde amount sütunu yok", "DEV ortamında env.currency tanımlı değil" diyebilmek için.
  *
- * Testleri TestRunner'ın çalıştırdığı sırayla gezer ve "şu ana kadar bilinen" değişkenleri tutar:
+ * Dışarıdan istenenler (ofScenario / ofSuite) yalnızca DÜZ adlardır ({{musteriNo}}). Testleri TestRunner'ın
+ * çalıştırdığı sırayla gezer ve "şu ana kadar bilinen" değişkenleri tutar:
  * 1. Testin isteğinde (path parametresi, query, başlık, gövde) geçen ad henüz bilinmiyorsa dışarıdan gelmeli.
  * 2. Test çalışınca yanıttan çektiği değişkenler (extraction) bilinir hale gelir.
  * 3. Doğrulamaların beklenen değerleri, aynı testin çektikleri de dahil bilinenleri kullanabilir.
@@ -22,13 +27,34 @@ import java.util.Set;
  * Senaryoda bilinenler adımdan adıma TAŞINIR (önceki adımın çektiği token sonraki adımda bilinir).
  * Takımda testler bağımsızdır: her test yalnızca dışarıdan gelenlerle başlar, bir testin çektiği diğerine geçmez.
  *
- * {{$uuid}} gibi hazır değişkenler ($ ile başlar) sayılmaz: değerlerini sistem üretir.
- * {{data.amount}} gibi veri seti değişkenleri de sayılmaz: değerleri veri setinin satırından gelir
- * (bkz. dataColumns).
+ * Diğer kapsamların değeri başka yerden gelir, dışarıdan istenmez:
+ * data.* veri setinden (dataColumns), steps.* önceki adımdan (stepRefs), env.* / secret.* ortamdan
+ * (environmentRefs), run.* ve fn.* sistemden.
  */
 public final class InputVariables {
 
     private InputVariables() {
+    }
+
+    /** Bir testin isteğindeki ve doğrulamalarındaki başvurular, ayrı ayrı (adım kuralları ikisinde farklı). */
+    public record TestRefs(List<VariableRef> request, List<VariableRef> assertions) {
+
+        public List<VariableRef> all() {
+            List<VariableRef> all = new ArrayList<>(request);
+            all.addAll(assertions);
+            return all;
+        }
+    }
+
+    public static TestRefs refsOf(TestCaseResponse testCase) {
+        List<VariableRef> request = new ArrayList<>();
+        testCase.pathParams().values().forEach(v -> request.addAll(Placeholders.refsIn(v)));
+        testCase.queryParams().stream().map(QueryParam::value).forEach(v -> request.addAll(Placeholders.refsIn(v)));
+        testCase.headers().stream().map(HttpHeader::value).forEach(v -> request.addAll(Placeholders.refsIn(v)));
+        request.addAll(Placeholders.refsIn(testCase.body()));
+        List<VariableRef> assertions = new ArrayList<>();
+        testCase.assertions().forEach(a -> assertions.addAll(Placeholders.refsIn(a.expected())));
+        return new TestRefs(request, assertions);
     }
 
     /**
@@ -38,11 +64,39 @@ public final class InputVariables {
     public static List<String> dataColumns(List<TestCaseResponse> testCases) {
         Set<String> columns = new LinkedHashSet<>();
         for (TestCaseResponse testCase : testCases) {
-            Set<String> names = new LinkedHashSet<>(requestNames(testCase));
-            testCase.assertions().forEach(a -> names.addAll(Variables.namesIn(a.expected())));
-            names.stream().filter(Variables::isDataName).map(Variables::dataColumn).forEach(columns::add);
+            refsOf(testCase).all().stream()
+                    .filter(ref -> ref.kind() == VariableRef.Kind.DATA)
+                    .forEach(ref -> columns.add(ref.name()));
         }
         return List.copyOf(columns);
+    }
+
+    /** Testlerin {{steps.adim.x}} başvuruları, yazıldıkları haliyle (takım bunları kabul etmez). */
+    public static List<String> stepRefs(List<TestCaseResponse> testCases) {
+        Set<String> names = new LinkedHashSet<>();
+        for (TestCaseResponse testCase : testCases) {
+            refsOf(testCase).all().stream()
+                    .filter(ref -> ref.kind() == VariableRef.Kind.STEP)
+                    .forEach(ref -> names.add(ref.raw()));
+        }
+        return List.copyOf(names);
+    }
+
+    /**
+     * Proje → o projenin testlerinin kullandığı {{env.x}} ve {{secret.x}} başvuruları. Çalıştırmadan önce seçilen
+     * ortamda hepsinin tanımlı olduğu denetlenir (bkz. EnvironmentVariableService.valuesFor).
+     */
+    public static Map<Long, List<VariableRef>> environmentRefs(List<TestCaseResponse> testCases) {
+        Map<Long, Map<String, VariableRef>> byProject = new LinkedHashMap<>();
+        for (TestCaseResponse testCase : testCases) {
+            refsOf(testCase).all().stream()
+                    .filter(ref -> ref.kind() == VariableRef.Kind.ENV || ref.kind() == VariableRef.Kind.SECRET)
+                    .forEach(ref -> byProject.computeIfAbsent(testCase.projectId(), p -> new LinkedHashMap<>())
+                            .putIfAbsent(ref.raw(), ref));
+        }
+        Map<Long, List<VariableRef>> result = new LinkedHashMap<>();
+        byProject.forEach((projectId, refs) -> result.put(projectId, List.copyOf(refs.values())));
+        return result;
     }
 
     /** Senaryo: adımlar birbirine bağlı, çekilen değişkenler sonraki adımlara geçer. */
@@ -69,7 +123,7 @@ public final class InputVariables {
     /**
      * Senaryo ve takım değişken sormadan (tek tıkla) çalışır: dışarıdan istenen her değişkenin varsayılanı kayıtta
      * olmalı. Sırlar (token, şifre) varsayılan olarak saklanamadığı için bu kurala girmez; onlar bir adımda
-     * yanıttan çekilmeli.
+     * yanıttan çekilmeli ya da ortamın gizli değişkeni ({{secret.x}}) olmalı.
      *
      * @param what hata mesajındaki ad, ör. "Senaryonun"
      */
@@ -90,28 +144,19 @@ public final class InputVariables {
             if (!chained) {
                 known.clear();
             }
-            addUnknown(requestNames(testCase), known, inputs);
+            TestRefs refs = refsOf(testCase);
+            addUnknown(refs.request(), known, inputs);
             testCase.extractions().stream().map(Extraction::variable).forEach(known::add);
-            for (Assertion assertion : testCase.assertions()) {
-                addUnknown(Variables.namesIn(assertion.expected()), known, inputs);
-            }
+            addUnknown(refs.assertions(), known, inputs);
         }
         return List.copyOf(inputs);
     }
 
-    private static Set<String> requestNames(TestCaseResponse testCase) {
-        Set<String> names = new LinkedHashSet<>();
-        testCase.pathParams().values().forEach(v -> names.addAll(Variables.namesIn(v)));
-        testCase.queryParams().stream().map(QueryParam::value).forEach(v -> names.addAll(Variables.namesIn(v)));
-        testCase.headers().stream().map(HttpHeader::value).forEach(v -> names.addAll(Variables.namesIn(v)));
-        names.addAll(Variables.namesIn(testCase.body()));
-        return names;
-    }
-
-    private static void addUnknown(Set<String> names, Set<String> known, Set<String> inputs) {
-        names.stream()
-                .filter(name -> !name.startsWith("$"))
-                .filter(name -> !Variables.isDataName(name))
+    // Yalnızca düz adlar dışarıdan istenir; diğer kapsamların değeri başka yerden gelir (sınıf açıklaması).
+    private static void addUnknown(List<VariableRef> refs, Set<String> known, Set<String> inputs) {
+        refs.stream()
+                .filter(ref -> ref.kind() == VariableRef.Kind.PLAIN)
+                .map(VariableRef::name)
                 .filter(name -> !known.contains(name))
                 .forEach(inputs::add);
     }

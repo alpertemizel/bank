@@ -20,7 +20,15 @@ import SuiteRunResult from '../components/SuiteRunResult'
 import TestPicker from '../components/TestPicker'
 import { methodBadgeClass } from '../components/methodBadge'
 import { useWorkspace } from '../components/useWorkspace'
-import { missingDefaults, requiredDefaults, syncRequiredRows, toRecord, toRows } from '../components/runVariables'
+import {
+  dataColumnsIn,
+  missingDefaults,
+  requiredDefaults,
+  stepRefsIn,
+  syncRequiredRows,
+  toRecord,
+  toRows,
+} from '../components/runVariables'
 import RowEnvironmentSelect from '../components/RowEnvironmentSelect'
 
 // "/test-suites": test takımları. Birbirinden bağımsız testleri tek tıkla toplu çalıştırır (ör. gece regresyonu).
@@ -59,10 +67,18 @@ export default function TestSuitesPage() {
 
   // Formdaki testlerin dışarıdan istediği değişkenler, kaydetmeden canlı hesaplanır (yeni takımda da).
   // Sırlar (token, şifre) varsayılan olarak kaydedilemez; onlar bu listeye girmez.
-  const formInputs = requiredDefaults(
-    selectedIds.map((id) => testCaseById.get(id)).filter((tc): tc is TestCase => tc !== undefined),
-    false,
-  )
+  const formTests = selectedIds.map((id) => testCaseById.get(id)).filter((tc): tc is TestCase => tc !== undefined)
+  const formInputs = requiredDefaults(formTests, false)
+  // Takımda testler bağımsız ve veri seti bağlanamaz: {{data.x}} ve {{steps.adim.x}} kullanan test eklenemez
+  // (backend de 400 verir). Bu testler bir senaryoya eklenmeli.
+  const formDataRefs = dataColumnsIn(formTests).map((c) => `{{data.${c}}}`)
+  const formStepRefs = stepRefsIn(formTests).map((r) => `{{${r}}}`)
+  const suiteProblem =
+    formDataRefs.length > 0
+      ? `Test setlerine veri seti bağlanamaz; şu değişkenleri kullanan testleri bir senaryoya ekleyin: ${formDataRefs.join(', ')}`
+      : formStepRefs.length > 0
+        ? `Test setinde testler bağımsız çalışır; adım çıktısı kullanan testleri bir senaryoya ekleyin: ${formStepRefs.join(', ')}`
+        : null
   const givenDefaults = toRecord(defaults)
   const formMissing = formInputs.filter((name) => givenDefaults[name] === undefined)
 
@@ -281,10 +297,11 @@ export default function TestSuitesPage() {
                   bu değerler kullanılır.
                 </p>
               )}
+              {suiteProblem && <p className="mb-4 text-sm text-danger">{suiteProblem}</p>}
 
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary"
-                  disabled={saving || selectedIds.length === 0 || formMissing.length > 0}>
+                  disabled={saving || selectedIds.length === 0 || formMissing.length > 0 || suiteProblem !== null}>
                   {saving ? 'Kaydediliyor…' : editingId === null ? 'Test setini kaydet' : 'Kaydet'}
                 </button>
                 <button type="button" className="btn btn-outline-neutral" onClick={closeForm}>Vazgeç</button>

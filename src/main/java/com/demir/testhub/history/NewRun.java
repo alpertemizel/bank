@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
  * history paketi test/senaryo/takım paketlerini tanımaz (bağımlılık tek yönlü: onlar history'yi kullanır).
  * Bu yüzden sonuç "Object": hangi türde olursa olsun JSON'a çevrilip saklanır.
  *
+ * @param id          geçmiş kaydının numarası; çalıştırma başında RunHistoryService.reserveId ile ayrılır
  * @param projectId   yalnızca tek test çalıştırmasında dolu: testin projesi (proje silinince kayıt da silinir).
  *                    Senaryo/takımda null; çalıştırma birden çok projeye dokunabilir.
  * @param projectIds  çalıştırmanın dokunduğu projeler (geçmiş ve dashboard proje filtresi bunu kullanır)
@@ -22,6 +23,7 @@ import java.util.stream.Collectors;
  * @param trigger     çalıştırmayı kim başlattı (kullanıcı ya da zamanlayıcı)
  */
 public record NewRun(
+        long id,
         Long projectId,
         Set<Long> projectIds,
         RunKind kind,
@@ -39,11 +41,11 @@ public record NewRun(
 ) {
 
     /** Tek projeli çalıştırma (tek test). */
-    public static NewRun singleProject(Long projectId, RunKind kind, Long targetId, String targetName,
+    public static NewRun singleProject(long id, Long projectId, RunKind kind, Long targetId, String targetName,
                                        Long environmentId, String environmentName, Instant startedAt,
                                        long durationMs, boolean passed, int passedCount, int totalCount,
                                        Object result, RunTrigger trigger) {
-        return new NewRun(projectId, Set.of(projectId), kind, targetId, targetName, environmentId, environmentName,
+        return new NewRun(id, projectId, Set.of(projectId), kind, targetId, targetName, environmentId, environmentName,
                 startedAt, durationMs, passed, passedCount, totalCount, result, trigger);
     }
 
@@ -51,14 +53,14 @@ public record NewRun(
      * Senaryo/takım: her proje kendi ortamında. Tek ortam kullanıldıysa environmentId dolu;
      * birden çok ortamda null ve environmentName "Auth: DEV, PayHub: TEST" gibi bir özet.
      */
-    public static NewRun multiProject(RunKind kind, Long targetId, String targetName,
+    public static NewRun multiProject(long id, RunKind kind, Long targetId, String targetName,
                                       Collection<ProjectEnvironment> environments, Instant startedAt,
                                       long durationMs, boolean passed, int passedCount, int totalCount,
                                       Object result, RunTrigger trigger) {
         Set<Long> projectIds = environments.stream().map(ProjectEnvironment::projectId)
                 .collect(Collectors.toUnmodifiableSet());
         Long environmentId = environments.size() == 1 ? environments.iterator().next().environmentId() : null;
-        return new NewRun(null, projectIds, kind, targetId, targetName, environmentId,
+        return new NewRun(id, null, projectIds, kind, targetId, targetName, environmentId,
                 ProjectEnvironment.summary(environments), startedAt, durationMs, passed, passedCount, totalCount,
                 result, trigger);
     }

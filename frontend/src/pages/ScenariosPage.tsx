@@ -24,11 +24,15 @@ import { methodBadgeClass } from '../components/methodBadge'
 import { useWorkspace } from '../components/useWorkspace'
 import {
   dataColumnsIn,
+  keyFromName,
   missingDefaults,
+  NAME_PATTERN,
   requiredDefaults,
+  stepRefProblems,
   syncRequiredRows,
   toRecord,
   toRows,
+  uniqueKey,
 } from '../components/runVariables'
 import RowEnvironmentSelect from '../components/RowEnvironmentSelect'
 
@@ -42,6 +46,13 @@ import RowEnvironmentSelect from '../components/RowEnvironmentSelect'
 // adımlar satırın değerlerini {{data.sutunAdi}} ile kullanır.
 //
 // Form tek: editingId === null → yeni senaryo, sayı → o senaryoyu düzenliyor.
+//
+// Her adımın bir ANAHTARI var ("login", "pay"): sonraki adımlar o adımın yanıttan çektiklerini
+// {{steps.login.accessToken}} ile kullanır. Anahtar test eklenince testin adından önerilir, değiştirilebilir.
+
+// Formdaki bir adım: hangi test ve anahtarı.
+type FormStep = { testCaseId: number; key: string }
+
 export default function ScenariosPage() {
   const workspace = useWorkspace()
   const [scenarios, setScenarios] = useState<Scenario[]>([])
@@ -53,7 +64,7 @@ export default function ScenariosPage() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [stepIds, setStepIds] = useState<number[]>([])
+  const [steps, setSteps] = useState<FormStep[]>([])
   const [defaults, setDefaults] = useState<NameValue[]>([])
   const [datasetId, setDatasetId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
@@ -78,8 +89,43 @@ export default function ScenariosPage() {
 
   // Adımların dışarıdan istediği değişkenler, kaydetmeden canlı hesaplanır (yeni senaryoda da). Önceki bir adımın
   // yanıttan çektiği değişken (petId, accessToken...) istenmez. Sırlar varsayılan olarak kaydedilemez, listeye girmez.
-  const formSteps = stepIds.map((id) => testCaseById.get(id)).filter((tc): tc is TestCase => tc !== undefined)
+  const formSteps = steps.map((s) => testCaseById.get(s.testCaseId)).filter((tc): tc is TestCase => tc !== undefined)
   const formInputs = requiredDefaults(formSteps, true)
+
+  // Adım anahtarlarının ve {{steps.anahtar.x}} başvurularının sorunları, adım başına. Backend de aynı kuralları
+  // denetler (400); burada yazarken gösteriyoruz.
+  const keyCounts = new Map<string, number>()
+  steps.forEach((s) => keyCounts.set(s.key.toLowerCase(), (keyCounts.get(s.key.toLowerCase()) ?? 0) + 1))
+  const refProblems = stepRefProblems(
+    steps.flatMap((s) => {
+      const testCase = testCaseById.get(s.testCaseId)
+      return testCase ? [{ key: s.key, testCase }] : []
+    }),
+  )
+  const stepProblems = steps.map((s, i) => {
+    const problems: string[] = []
+    if (!NAME_PATTERN.test(s.key)) {
+      problems.push('Anahtar harf ya da _ ile başlamalı; yalnızca İngilizce harf, rakam ve _ içermeli.')
+    } else if ((keyCounts.get(s.key.toLowerCase()) ?? 0) > 1) {
+      problems.push('Bu anahtar başka bir adımda da var.')
+    }
+    return [...problems, ...(refProblems[i] ?? [])]
+  })
+  const hasStepProblems = stepProblems.some((p) => p.length > 0)
+
+  // Yeni eklenen testlere anahtar: testin adından, senaryoda olmayan bir anahtar ("tokenAl", "tokenAl2").
+  function addSteps(ids: number[]) {
+    const next = [...steps]
+    for (const id of ids) {
+      const base = keyFromName(testCaseById.get(id)?.name ?? 'step')
+      next.push({ testCaseId: id, key: uniqueKey(base, next.map((s) => s.key)) })
+    }
+    setSteps(next)
+  }
+
+  function setStepKey(index: number, key: string) {
+    setSteps(steps.map((s, i) => (i === index ? { ...s, key } : s)))
+  }
   const givenDefaults = toRecord(defaults)
   const formMissing = formInputs.filter((name) => givenDefaults[name] === undefined)
 
@@ -120,7 +166,7 @@ export default function ScenariosPage() {
     setEditingId(null)
     setName('')
     setDescription('')
-    setStepIds([])
+    setSteps([])
     setDefaults([])
     setDatasetId(null)
     setFormOpen(true)
@@ -131,7 +177,7 @@ export default function ScenariosPage() {
     setEditingId(scenario.id)
     setName(scenario.name)
     setDescription(scenario.description ?? '')
-    setStepIds(scenario.steps.map((s) => s.testCaseId))
+    setSteps(scenario.steps.map((s) => ({ testCaseId: s.testCaseId, key: s.key })))
     setDefaults(toRows(scenario.defaultVariables))
     setDatasetId(scenario.dataset?.id ?? null)
     setFormOpen(true)
@@ -146,14 +192,14 @@ export default function ScenariosPage() {
   // Adımı bir yukarı (-1) ya da aşağı (+1) taşır: iki komşu elemanın yerini değiştirir.
   function moveStep(index: number, direction: -1 | 1) {
     const target = index + direction
-    if (target < 0 || target >= stepIds.length) return
-    const next = [...stepIds]
+    if (target < 0 || target >= steps.length) return
+    const next = [...steps]
     ;[next[index], next[target]] = [next[target], next[index]]
-    setStepIds(next)
+    setSteps(next)
   }
 
   function removeStep(index: number) {
-    setStepIds(stepIds.filter((_, i) => i !== index))
+    setSteps(steps.filter((_, i) => i !== index))
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -163,7 +209,7 @@ export default function ScenariosPage() {
       const body = {
         name,
         description: description.trim() === '' ? null : description,
-        testCaseIds: stepIds,
+        steps,
         defaultVariables: toRecord(defaults),
         // Gönderilmezse (null) bağlı veri seti kaldırılır; düzenlerken seçili olanı geri yolluyoruz.
         datasetId,
@@ -219,7 +265,8 @@ export default function ScenariosPage() {
       <h1 className="mb-1 text-2xl font-bold">Senaryolar</h1>
       <p className="text-muted">
         Testleri sırayla, birbirine bağlı adımlar olarak çalıştırın: bir adımda çekilen değişken sonraki adımlarda{' '}
-        <code>{'{{ad}}'}</code> ile kullanılır, bir adım kalınca senaryo durur. Adımlar farklı API'lerden olabilir.
+        <code>{'{{steps.adimAnahtari.ad}}'}</code> (ya da kısaca <code>{'{{ad}}'}</code>) ile kullanılır, bir adım kalınca
+        senaryo durur. Adımlar farklı API'lerden olabilir.
       </p>
 
       {(error ?? workspace.error) && (
@@ -265,36 +312,57 @@ export default function ScenariosPage() {
               </div>
 
               <span className="form-label">Adımlar (çalışma sırasıyla)</span>
-              {stepIds.length === 0 ? (
+              {steps.length === 0 ? (
                 <p className="mb-3 text-sm text-muted">Henüz adım yok. Aşağıdan API ve test seçip ekleyin.</p>
               ) : (
                 <ol className="mb-3 flex list-none flex-col gap-1 ps-0">
-                  {stepIds.map((id, index) => {
-                    const testCase = testCaseById.get(id)
+                  {steps.map((step, index) => {
+                    const testCase = testCaseById.get(step.testCaseId)
+                    // Bu adımın sonraki adımlara verdiği değerler: testin yanıttan çektiği değişkenler.
+                    const outputs = testCase?.extractions.map((e) => `{{steps.${step.key}.${e.variable}}}`) ?? []
+                    const problems = stepProblems[index]
                     return (
                       // Aynı test iki kez adım olabilir; bu yüzden key'de sıra numarası da var.
-                      <li key={`${index}-${id}`} className="flex items-center gap-2 rounded-md bg-subtle px-3 py-1.5">
-                        <span className="w-6 text-sm text-muted">{index + 1}.</span>
-                        <StepProject name={testCase && projectNameById.get(testCase.projectId)} />
-                        {testCase && (
-                          <span className={`badge font-mono ${methodBadgeClass(testCase.method)}`}>{testCase.method}</span>
+                      <li key={`${index}-${step.testCaseId}`} className="rounded-md bg-subtle px-3 py-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="w-6 text-sm text-muted">{index + 1}.</span>
+                          <input
+                            className={`form-control form-control-sm w-36 font-mono ${problems.length > 0 && !NAME_PATTERN.test(step.key) ? 'is-invalid' : ''}`}
+                            value={step.key}
+                            onChange={(e) => setStepKey(index, e.target.value.trim())}
+                            maxLength={64}
+                            aria-label={`${index + 1}. adımın anahtarı`}
+                            title="Adım anahtarı: sonraki adımlar bu adımın çektiklerini {{steps.anahtar.degisken}} ile kullanır"
+                          />
+                          <StepProject name={testCase && projectNameById.get(testCase.projectId)} />
+                          {testCase && (
+                            <span className={`badge font-mono ${methodBadgeClass(testCase.method)}`}>{testCase.method}</span>
+                          )}
+                          <span className="font-semibold">{testCase?.name ?? `Test #${step.testCaseId}`}</span>
+                          {testCase && <code className="truncate text-sm text-muted">{testCase.path}</code>}
+                          <span className="ms-auto flex">
+                            <button type="button" className="btn btn-icon btn-sm" onClick={() => moveStep(index, -1)}
+                              disabled={index === 0} aria-label="Yukarı taşı">
+                              <ArrowUp size={14} />
+                            </button>
+                            <button type="button" className="btn btn-icon btn-sm" onClick={() => moveStep(index, 1)}
+                              disabled={index === steps.length - 1} aria-label="Aşağı taşı">
+                              <ArrowDown size={14} />
+                            </button>
+                            <button type="button" className="btn btn-icon btn-sm" onClick={() => removeStep(index)}
+                              aria-label="Adımı çıkar">
+                              <X size={14} />
+                            </button>
+                          </span>
+                        </div>
+                        {outputs.length > 0 && (
+                          <div className="ms-8 mt-1 text-xs text-muted">
+                            Sonraki adımlarda: <code>{outputs.join('  ')}</code>
+                          </div>
                         )}
-                        <span className="font-semibold">{testCase?.name ?? `Test #${id}`}</span>
-                        {testCase && <code className="truncate text-sm text-muted">{testCase.path}</code>}
-                        <span className="ms-auto flex">
-                          <button type="button" className="btn btn-icon btn-sm" onClick={() => moveStep(index, -1)}
-                            disabled={index === 0} aria-label="Yukarı taşı">
-                            <ArrowUp size={14} />
-                          </button>
-                          <button type="button" className="btn btn-icon btn-sm" onClick={() => moveStep(index, 1)}
-                            disabled={index === stepIds.length - 1} aria-label="Aşağı taşı">
-                            <ArrowDown size={14} />
-                          </button>
-                          <button type="button" className="btn btn-icon btn-sm" onClick={() => removeStep(index)}
-                            aria-label="Adımı çıkar">
-                            <X size={14} />
-                          </button>
-                        </span>
+                        {problems.map((p) => (
+                          <div key={p} className="ms-8 mt-1 text-sm text-danger">{p}</div>
+                        ))}
                       </li>
                     )
                   })}
@@ -302,7 +370,7 @@ export default function ScenariosPage() {
               )}
 
               <div className="mb-4">
-                <TestPicker workspace={workspace} onAdd={(ids) => setStepIds([...stepIds, ...ids])} />
+                <TestPicker workspace={workspace} onAdd={addSteps} />
               </div>
 
               <DefaultVariablesEditor rows={defaults} onChange={setDefaults} inputVariables={formInputs} />
@@ -344,7 +412,7 @@ export default function ScenariosPage() {
 
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary"
-                  disabled={saving || stepIds.length === 0 || formMissing.length > 0 || datasetProblem !== null}>
+                  disabled={saving || steps.length === 0 || formMissing.length > 0 || datasetProblem !== null || hasStepProblems}>
                   {saving ? 'Kaydediliyor…' : editingId === null ? 'Senaryoyu kaydet' : 'Kaydet'}
                 </button>
                 <button type="button" className="btn btn-outline-neutral" onClick={closeForm}>Vazgeç</button>

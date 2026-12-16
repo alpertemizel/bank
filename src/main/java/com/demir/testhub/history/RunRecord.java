@@ -7,13 +7,15 @@ import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.PostLoad;
+import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Instant;
 import java.util.HashSet;
@@ -24,14 +26,22 @@ import java.util.Set;
  *
  * Kayıt bir kez yazılır ve bir daha değişmez (geçmiş değiştirilmez); bu yüzden hiç setter yok,
  * tüm alanlar constructor'da verilir.
+ *
+ * id'yi veritabanı INSERT anında ÜRETMEZ (@GeneratedValue yok): çalıştırma başlarken RunHistoryService.reserveId
+ * ile ayrılır ve {{run.id}} olarak isteklerde kullanılabilir (V19, Faz 2). Persistable: Spring Data'ya "bu nesne
+ * yeni mi?" sorusunun cevabını biz veriyoruz. Yoksa id'si dolu nesneyi "veritabanında var" sanıp önce SELECT atar.
  */
 @Entity
 @Table(name = "run_record")
-public class RunRecord {
+public class RunRecord implements Persistable<Long> {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    // @Transient: sütun değil, yalnızca bellekte. Yeni oluşturulan nesne true; veritabanından okunan ya da
+    // kaydedilen nesne false (@PostLoad / @PostPersist).
+    @Transient
+    private boolean isNew = true;
 
     // Yalnızca tek test çalıştırmasında dolu (V14). Proje silinince bu kayıtlar da silinir (ON DELETE CASCADE).
     @Column(name = "project_id", updatable = false)
@@ -93,16 +103,17 @@ public class RunRecord {
     }
 
     /** Tek projeli, elle başlatılmış bir çalıştırma (testlerde kısa yol). */
-    public RunRecord(Project project, RunKind kind, Long targetId, String targetName, Long environmentId,
+    public RunRecord(long id, Project project, RunKind kind, Long targetId, String targetName, Long environmentId,
                      String environmentName, Instant startedAt, long durationMs, boolean passed,
                      int passedCount, int totalCount, String result) {
-        this(project.getId(), Set.of(project.getId()), kind, targetId, targetName, environmentId, environmentName,
+        this(id, project.getId(), Set.of(project.getId()), kind, targetId, targetName, environmentId, environmentName,
                 startedAt, durationMs, passed, passedCount, totalCount, result, RunTrigger.MANUAL);
     }
 
-    public RunRecord(Long projectId, Set<Long> projectIds, RunKind kind, Long targetId, String targetName,
+    public RunRecord(long id, Long projectId, Set<Long> projectIds, RunKind kind, Long targetId, String targetName,
                      Long environmentId, String environmentName, Instant startedAt, long durationMs, boolean passed,
                      int passedCount, int totalCount, String result, RunTrigger trigger) {
+        this.id = id;
         this.trigger = trigger;
         this.projectId = projectId;
         this.projectIds.addAll(projectIds);
@@ -119,8 +130,21 @@ public class RunRecord {
         this.result = result;
     }
 
+    @Override
     public Long getId() {
         return id;
+    }
+
+    /** Spring Data save() bunu sorar: true ise doğrudan INSERT (persist), false ise birleştirme (merge). */
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
     }
 
     public Long getProjectId() {

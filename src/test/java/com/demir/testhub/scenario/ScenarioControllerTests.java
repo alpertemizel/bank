@@ -436,6 +436,174 @@ class ScenarioControllerTests {
         assertThat(result).bodyJson().extractingPath("$.iterations[21].steps[1].result.exchange.body").isNotNull();
     }
 
+    // ---- Faz 2: adım anahtarları ve {{steps.anahtar.degisken}} ----
+
+    @Test
+    void stepKeysAreGeneratedFromTestNamesWhenNotGiven() {
+        long token = authenticate();
+        long scenarioId = createScenario("Anahtarlar", token, createPayment(), getPayment(), token);
+
+        MvcTestResult scenario = mvc.get().uri("/api/scenarios/{id}", scenarioId).exchange();
+
+        // "Token al" → tokenAl; Türkçe harfler çevrilir; aynı test ikinci kez geçince sonuna 2 eklenir.
+        assertThat(scenario).bodyJson().extractingPath("$.steps[*].key").asArray()
+                .containsExactly("tokenAl", "odemeOlustur", "odemeyiSorgula", "tokenAl2");
+    }
+
+    @Test
+    void laterStepsUseEarlierStepOutputsByKey() {
+        long scenarioId = createScenarioWithSteps("Anahtarla",
+                step(authenticate(), "login"), step(createPayment(), "pay"), step(getPaymentByStep(), "check"));
+
+        MvcTestResult result = run(scenarioId, "{}");
+
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.steps[*].key").asArray().containsExactly("login", "pay", "check");
+        assertThat(result).bodyJson().extractingPath("$.steps[2].result.exchange.url").asString().endsWith("/payments/PAY-9");
+        // {{steps.login.accessToken}} da adı sır gibi: sonraki adımlarda maskeli.
+        assertThat(result).bodyText().doesNotContain(TOKEN);
+    }
+
+    @Test
+    void invalidStepReferencesAreRejectedWhenSaving() {
+        long token = authenticate();
+        long pay = createPayment();
+        long check = getPaymentByStep();
+
+        // Anahtarlar testlerden üretildi (tokenAl, odemeOlustur): "login" ve "pay" adlı adım yok.
+        assertBadRequest(save("{\"name\": \"S\", \"testCaseIds\": [" + token + ", " + pay + ", " + check + "]}"),
+                "senaryoda 'pay' anahtarlı adım yok");
+        // Sıra yanlış: ödeme adımından ÖNCE onun çıktısı kullanılamaz.
+        assertBadRequest(saveSteps("S", step(token, "login"), step(check, "check"), step(pay, "pay")),
+                "'pay' adımı bu adımdan sonra çalışıyor");
+        // pay adımı paymentId çekiyor ama refreshToken çekmiyor.
+        long refresh = createTest(payHub, """
+                {"name": "Yenile", "method": "GET", "path": "/payments/1",
+                 "headers": [{"name": "Authorization", "value": "Bearer {{steps.login.refreshToken}}"}]}
+                """);
+        assertBadRequest(saveSteps("S", step(token, "login"), step(refresh, "r")),
+                "'refreshToken' değişkenini yanıttan çekmiyor. Çektikleri: accessToken");
+        assertBadRequest(saveSteps("S", step(token, "login"), step(pay, "Login")), "Aynı adım anahtarı iki kez");
+        assertBadRequest(saveSteps("S", step(token, "1login")), "anahtarı geçersiz");
+        // Test setinde testler bağımsız: adım çıktısı kullanan test eklenemez.
+        assertBadRequest(mvc.post().uri("/api/test-suites").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": \"Set\", \"testCaseIds\": [" + check + "]}").exchange(),
+                "Test setlerinde adım çıktısı kullanılamaz");
+    }
+
+    @Test
+    void stepReferencesAreCheckedAgainBeforeRunning() {
+        long token = authenticate();
+        long check = createTest(payHub, """
+                {"name": "Token ile sorgula", "method": "GET", "path": "/payments/PAY-1",
+                 "headers": [{"name": "Authorization", "value": "Bearer {{steps.login.accessToken}}"}]}
+                """);
+        long scenarioId = createScenarioWithSteps("Sonradan bozulan", step(token, "login"), step(check, "check"));
+        // Senaryo kaydedildikten sonra login testinden token çekimi kaldırıldı.
+        MvcTestResult updated = mvc.put().uri("/api/projects/{p}/test-cases/{id}", auth.getId(), token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"Token al\", \"method\": \"POST\", \"path\": \"/auth/token\", \"body\": \"{}\"}")
+                .exchange();
+        assertThat(updated).hasStatusOk();
+
+        // Yarıda "Tanımsız değişken" ile kalmak yerine çalıştırmadan önce 400.
+        assertBadRequest(run(scenarioId, "{}"), "'login' adımının testi ('Token al') 'accessToken' değişkenini "
+                + "yanıttan çekmiyor; hiç değişken çekmiyor.");
+    }
+
+    @Test
+    void numberColumnIsSentAsJsonNumber() {
+        // Gövdede tırnaklı yazım: "amount": "{{data.amount}}". Sütun Sayı ise tırnaklar kalkar (100),
+        // Metin ise kalır ("100"). Sahte servis yalnızca tırnaksız sayıyı tutar olarak okur.
+        long transfer = createTest(payHub, """
+                {"name": "Transfer (tırnaklı)", "method": "POST", "path": "/transfers",
+                 "body": "{\\"amount\\": \\"{{data.amount}}\\", \\"currency\\": \\"{{data.currency}}\\", \\"row\\": \\"{{run.iteration}}\\"}",
+                 "headers": [{"name": "Authorization", "value": "Bearer {{steps.login.accessToken}}"}],
+                 "assertions": [{"type": "STATUS", "operator": "EQUALS", "expected": "201"}]}
+                """);
+        String rows = "[{\"amount\": \"100\", \"currency\": \"KGS\"}, {\"amount\": \"7\", \"currency\": \"USD\"}]";
+        long typed = datasetWithTypes("Türlü", rows, "{\"amount\": \"NUMBER\"}");
+        long untyped = datasetWithTypes("Türsüz", rows, "{}");
+
+        MvcTestResult withNumbers = run(createScenarioWithSteps("Türlü transfer", typed,
+                step(authenticate(), "login"), step(transfer, "transfer")), "{}");
+
+        assertThat(withNumbers).bodyJson().extractingPath("$.passedIterations").isEqualTo(2);
+        assertThat(withNumbers).bodyJson().extractingPath("$.iterations[1].steps[1].result.exchange.body").asString()
+                .contains("\"amount\": 7").contains("\"currency\": \"USD\"");
+
+        MvcTestResult withText = run(createScenarioWithSteps("Türsüz transfer", untyped,
+                step(authenticate2(), "login"), step(transfer, "transfer")), "{}");
+
+        // Metin "100" tutar sayılmadı → 422: tür gerçekten isteği değiştiriyor.
+        assertThat(withText).bodyJson().extractingPath("$.passedIterations").isEqualTo(0);
+    }
+
+    private record Step(long testCaseId, String key) {
+    }
+
+    private static Step step(long testCaseId, String key) {
+        return new Step(testCaseId, key);
+    }
+
+    private MvcTestResult saveSteps(String name, Step... steps) {
+        return saveSteps(name, null, steps);
+    }
+
+    private MvcTestResult saveSteps(String name, Long datasetId, Step... steps) {
+        StringBuilder json = new StringBuilder();
+        for (Step step : steps) {
+            json.append(json.isEmpty() ? "" : ", ")
+                    .append("{\"testCaseId\": ").append(step.testCaseId()).append(", \"key\": \"").append(step.key()).append("\"}");
+        }
+        return save("{\"name\": \"" + name + "\", \"steps\": [" + json + "], \"datasetId\": " + datasetId + "}");
+    }
+
+    private long createScenarioWithSteps(String name, Step... steps) {
+        return createScenarioWithSteps(name, null, steps);
+    }
+
+    private long createScenarioWithSteps(String name, Long datasetId, Step... steps) {
+        MvcTestResult result = saveSteps(name, datasetId, steps);
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        return idFrom(result);
+    }
+
+    private long datasetWithTypes(String name, String rowsJson, String typesJson) {
+        MvcTestResult result = mvc.post().uri("/api/datasets")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\": \"" + name + "\", \"columns\": [\"amount\", \"currency\"], \"rows\": " + rowsJson
+                        + ", \"columnTypes\": " + typesJson + "}")
+                .exchange();
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        return idFrom(result);
+    }
+
+    /** Aynı projede ikinci bir "Token al" (test adları projede tekil). */
+    private long authenticate2() {
+        return createTest(auth, """
+                {"name": "Token al 2", "method": "POST", "path": "/auth/token", "body": "{}",
+                 "extractions": [{"variable": "accessToken", "source": "JSON_PATH", "expression": "$.access_token"}]}
+                """);
+    }
+
+    /** Token ve ödeme numarası açıkça hangi adımdan geldiğini söyleyerek: {{steps.anahtar.degisken}}. */
+    private long getPaymentByStep() {
+        return createTest(payHub, """
+                {"name": "Ödemeyi adımdan sorgula", "method": "GET", "path": "/payments/{id}",
+                 "pathParams": {"id": "{{steps.pay.paymentId}}"},
+                 "headers": [{"name": "Authorization", "value": "Bearer {{steps.login.accessToken}}"}],
+                 "assertions": [{"type": "JSON_PATH", "target": "$.id", "operator": "EQUALS",
+                                 "expected": "{{steps.pay.paymentId}}"}]}
+                """);
+    }
+
+    private static void assertBadRequest(MvcTestResult result, String message) {
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(result).bodyJson().extractingPath("$.detail").asString().contains(message);
+    }
+
     private static final String TRANSFER_COLUMNS = "[\"amount\", \"currency\", \"expectedStatus\", \"expectedCode\"]";
 
     /** Tutar ve para birimi veri setinden gelir; beklenen durum kodu ve sonuç kodu da (negatif testler için). */

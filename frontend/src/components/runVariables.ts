@@ -1,4 +1,6 @@
 // Senaryo, takım ve zamanlama ekranlarının ortak değişken yardımcıları.
+// Backend'deki variable paketinin (VariableRef, Placeholders) ve InputVariables'ın aynısı: form kaydedilmeden
+// önce (yeni kayıtta da) hesaplanabilsin, kullanıcı hatayı Kaydet'e basmadan görsün diye burada da var.
 import type { NameValue } from '../api/explorer'
 
 // Dışarıdan değişken isteyen her şey (senaryo, takım): backend ikisinde de aynı iki alanı döner.
@@ -31,28 +33,65 @@ export function missingInputs(target: NeedsVariables, rows: NameValue[]): string
   )
 }
 
-// Backend'deki Variables.SECRET_NAME ile aynı: bu adlar sır sayılır, varsayılan olarak kaydedilemez.
+// Backend'deki SecretNames ile aynı: bu adlar sır sayılır, varsayılan olarak kaydedilemez ve sonuçlarda maskelenir.
 const SECRET_NAME = /(token|password|passwd|secret|api_?key|credential|cvv)/i
 
 export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name)
 }
 
-// Metindeki {{ad}} yer tutucularının adları. "g" bayrağı: ilk eşleşmede durma, hepsini bul.
-// Backend'deki Variables.PLACEHOLDER ile aynı: düz ad, $'lı hazır değişken ya da data.sutun (veri seti).
-function namesIn(text: string | null | undefined): string[] {
-  if (!text) return []
-  return [...text.matchAll(/\{\{\s*(\$?[A-Za-z_][A-Za-z0-9_]*|data\.[A-Za-z_][A-Za-z0-9_]*)\s*}}/g)].map((m) => m[1])
+// ---- Yer tutucular ve kapsamlar ----
+
+// Bir {{...}} başvurusunun kapsamı (bkz. backend VariableRef):
+//   plain   {{musteriNo}}                  girilen / varsayılan / önceki adımın çektiği
+//   data    {{data.amount}}                veri setinin satırı
+//   env     {{env.currency}}               ortamın değişkeni
+//   secret  {{secret.testPassword}}        ortamın gizli değişkeni
+//   step    {{steps.login.accessToken}}    senaryoda "login" anahtarlı adımın çektiği
+//   run     {{run.id}}                     çalıştırmanın bilgisi
+//   fn      {{fn.uuid()}}                  hazır fonksiyon
+//   legacy  {{$uuid}}                      eski yazım
+export type RefKind = 'plain' | 'data' | 'env' | 'secret' | 'step' | 'run' | 'fn' | 'legacy' | 'invalid'
+
+export type VariableRef = {
+  kind: RefKind
+  // Yazıldığı hali, boşluksuz: "steps.login.accessToken"
+  raw: string
+  // Kapsam içindeki ad: sütun, değişken, run alanı ya da fonksiyon adı
+  name: string
+  // Yalnızca step: adımın anahtarı
+  stepKey?: string
 }
 
-const DATA_PREFIX = 'data.'
+const NAME = '[A-Za-z_][A-Za-z0-9_]*'
+// Backend'deki Placeholders.PATTERN ile aynı: $'lı eski ad, fonksiyon çağrısı ya da noktalı ad.
+const PLACEHOLDER = new RegExp(`\\{\\{\\s*(\\$${NAME}|fn\\.${NAME}\\([^(){}]*\\)|${NAME}(?:\\.${NAME})*)\\s*}}`, 'g')
+const RUN_FIELDS = ['id', 'iteration', 'startedAt']
 
-// {{data.amount}} gibi, değeri veri setinin satırından gelen bir ad mı?
-export function isDataName(name: string): boolean {
-  return name.startsWith(DATA_PREFIX)
+// Adım anahtarı ve değişken adı kuralı: harf ya da _ ile başlar; harf, rakam, _.
+export const NAME_PATTERN = new RegExp(`^${NAME}$`)
+
+export function parseRef(raw: string): VariableRef {
+  if (raw.startsWith('$')) return { kind: 'legacy', raw, name: raw }
+  if (raw.startsWith('fn.')) return { kind: 'fn', raw, name: raw.slice(3, raw.indexOf('(')) }
+  const parts = raw.split('.')
+  if (parts.length === 1) return { kind: 'plain', raw, name: raw }
+  const [scope, a, b] = parts
+  if (scope === 'data' && parts.length === 2) return { kind: 'data', raw, name: a }
+  if (scope === 'env' && parts.length === 2) return { kind: 'env', raw, name: a }
+  if (scope === 'secret' && parts.length === 2) return { kind: 'secret', raw, name: a }
+  if (scope === 'steps' && parts.length === 3) return { kind: 'step', raw, name: b, stepKey: a }
+  if (scope === 'run' && parts.length === 2 && RUN_FIELDS.includes(a)) return { kind: 'run', raw, name: a }
+  return { kind: 'invalid', raw, name: raw }
 }
 
-// Bir testin isteğinde kullandığı değişkenler (path, query, başlık, gövde).
+// Metindeki başvurular, geçtikleri sırayla. matchAll: "g" bayraklı ifadenin TÜM eşleşmeleri.
+export function refsIn(text: string | null | undefined): VariableRef[] {
+  if (!text || !text.includes('{{')) return []
+  return [...text.matchAll(PLACEHOLDER)].map((m) => parseRef(m[1].replace(/\s+/g, '')))
+}
+
+// Bir testin isteğinde ve doğrulamalarında kullandıkları (path, query, başlık, gövde / beklenen değerler).
 type VariableSource = {
   pathParams: Record<string, string>
   queryParams: NameValue[]
@@ -62,59 +101,120 @@ type VariableSource = {
   extractions: { variable: string }[]
 }
 
-// Senaryonun ya da takımın dışarıdan istediği değişkenler; backend'deki InputVariables'ın aynısı. Form
-// kaydedilmeden önce (yeni kayıtta da) hesaplanabilsin diye burada da var.
-// chained = true (senaryo): bir adımın yanıttan çektiği değişken sonraki adımlarda bilinir.
+function requestRefs(tc: VariableSource): VariableRef[] {
+  return [
+    ...Object.values(tc.pathParams).flatMap(refsIn),
+    ...tc.queryParams.flatMap((q) => refsIn(q.value)),
+    ...tc.headers.flatMap((h) => refsIn(h.value)),
+    ...refsIn(tc.body),
+  ]
+}
+
+function assertionRefs(tc: VariableSource): VariableRef[] {
+  return tc.assertions.flatMap((a) => refsIn(a.expected))
+}
+
+// Senaryonun ya da takımın dışarıdan istediği değişkenler: yalnızca DÜZ adlar (data, env, steps... değerleri
+// başka yerden gelir). chained = true (senaryo): bir adımın yanıttan çektiği değişken sonraki adımlarda bilinir.
 // chained = false (takım): testler bağımsız, her test sıfırdan başlar.
-// {{data.x}} adları da döner; senaryo/takım için onları çağıran ayıklar (değerleri veri setinden gelir).
 function collectInputs(testCases: VariableSource[], chained: boolean): string[] {
   const inputs = new Set<string>()
   const known = new Set<string>()
   for (const tc of testCases) {
     if (!chained) known.clear()
-    const add = (names: string[]) =>
-      names.filter((n) => !n.startsWith('$') && !known.has(n)).forEach((n) => inputs.add(n))
-    add(requestNames(tc))
+    const add = (refs: VariableRef[]) =>
+      refs.filter((r) => r.kind === 'plain' && !known.has(r.name)).forEach((r) => inputs.add(r.name))
+    add(requestRefs(tc))
     tc.extractions.forEach((e) => known.add(e.variable))
-    tc.assertions.forEach((a) => add(namesIn(a.expected)))
+    add(assertionRefs(tc))
   }
   return [...inputs]
 }
 
-// Testin isteğinde (path, query, başlık, gövde) geçen değişken adları.
-function requestNames(tc: VariableSource): string[] {
-  return [
-    ...Object.values(tc.pathParams).flatMap(namesIn),
-    ...tc.queryParams.flatMap((q) => namesIn(q.value)),
-    ...tc.headers.flatMap((h) => namesIn(h.value)),
-    ...namesIn(tc.body),
-  ]
-}
-
-// Tek bir testin dışarıdan istediği değişkenler: isteğinde kullandığı ama kendisinin üretmediği {{ad}}'lar.
-// Ör. "Pet'i sat" gövdesinde {{petId}} var; petId'yi "Pet oluştur" üretir. Tek başına çalışırken bunu
-// kullanıcı girmeli ya da test bir senaryonun içinde çalışmalı. {{$randomInt}} gibi $'lı hazır değişkenler sayılmaz.
-// {{data.amount}} da istenir: tek başına çalışan testte veri setinin bir satırı elle girilir.
+// Tek başına çalışan testin dışarıdan istedikleri: kendisinin üretmediği düz adlar, ayrıca {{data.x}} ve
+// {{steps.adim.x}} (normalde veri setinden ve önceki adımdan gelirdi; tek başına çalışırken elle girilir).
+// {{env.x}}, {{secret.x}}, {{run.x}}, {{fn...}} sorulmaz: değerleri ortamdan ve çalıştırmanın kendisinden gelir.
 export function testInputs(testCase: VariableSource): string[] {
-  return collectInputs([testCase], false)
+  const inputs = new Set(collectInputs([testCase], false))
+  ;[...requestRefs(testCase), ...assertionRefs(testCase)]
+    .filter((r) => r.kind === 'data' || r.kind === 'step')
+    .forEach((r) => inputs.add(r.raw))
+  return [...inputs]
 }
 
 // Kaydederken varsayılanı girilmesi gerekenler: istenen ve sır olmayan değişkenler (sırlar kaydedilemez).
-// {{data.x}} sayılmaz: onların değeri senaryoya bağlı veri setinden gelir.
 export function requiredDefaults(testCases: VariableSource[], chained: boolean): string[] {
-  return collectInputs(testCases, chained).filter((name) => !isSecretName(name) && !isDataName(name))
+  return collectInputs(testCases, chained).filter((name) => !isSecretName(name))
 }
 
 // Testlerin {{data.x}} ile kullandığı veri seti sütunları, ilk geçtikleri sırayla: ["amount", "currency"].
-// Backend'deki InputVariables.dataColumns'un aynısı.
 export function dataColumnsIn(testCases: VariableSource[]): string[] {
   const columns = new Set<string>()
   for (const tc of testCases) {
-    ;[...requestNames(tc), ...tc.assertions.flatMap((a) => namesIn(a.expected))]
-      .filter(isDataName)
-      .forEach((name) => columns.add(name.slice(DATA_PREFIX.length)))
+    ;[...requestRefs(tc), ...assertionRefs(tc)].filter((r) => r.kind === 'data').forEach((r) => columns.add(r.name))
   }
   return [...columns]
+}
+
+// Testlerin {{steps.adim.x}} başvuruları, yazıldıkları haliyle (takımda kullanılamazlar).
+export function stepRefsIn(testCases: VariableSource[]): string[] {
+  const refs = new Set<string>()
+  for (const tc of testCases) {
+    ;[...requestRefs(tc), ...assertionRefs(tc)].filter((r) => r.kind === 'step').forEach((r) => refs.add(r.raw))
+  }
+  return [...refs]
+}
+
+// Senaryo adımlarının {{steps.anahtar.x}} sorunları, adım başına (backend ScenarioService.checkStepRefs ile aynı
+// kural): anahtar senaryoda olmalı, adımdan ÖNCE çalışmalı (doğrulamalarda adımın kendisi de olur) ve o adımın
+// testi x'i yanıttan çekmeli. Dönen dizinin i. elemanı i. adımın sorunları.
+export function stepRefProblems(steps: { key: string; testCase: VariableSource }[]): string[][] {
+  const indexByKey = new Map(steps.map((s, i) => [s.key, i]))
+  return steps.map((step, i) => {
+    const problems: string[] = []
+    const seen = new Set<string>()
+    const check = (ref: VariableRef, inAssertion: boolean) => {
+      if (ref.kind !== 'step' || seen.has(ref.raw)) return
+      seen.add(ref.raw)
+      const source = indexByKey.get(ref.stepKey!)
+      if (source === undefined) {
+        problems.push(`{{${ref.raw}}}: '${ref.stepKey}' anahtarlı adım yok`)
+      } else if (source > i || (source === i && !inAssertion)) {
+        problems.push(`{{${ref.raw}}}: '${ref.stepKey}' adımı ${source === i ? 'bu adımın kendisi' : 'bu adımdan sonra'}`)
+      } else if (!steps[source].testCase.extractions.some((e) => e.variable === ref.name)) {
+        problems.push(`{{${ref.raw}}}: '${ref.stepKey}' adımı '${ref.name}' değişkenini çekmiyor`)
+      }
+    }
+    requestRefs(step.testCase).forEach((r) => check(r, false))
+    assertionRefs(step.testCase).forEach((r) => check(r, true))
+    return problems
+  })
+}
+
+// Adım anahtarı önerisi, testin adından (backend StepKeys.fromName ile aynı): "Token al" → "tokenAl",
+// "Ödeme oluştur" → "odemeOlustur", "GET pet by ID" → "getPetById".
+const TURKISH: Record<string, string> = { ç: 'c', Ç: 'C', ğ: 'g', Ğ: 'G', ı: 'i', İ: 'I', ö: 'o', Ö: 'O', ş: 's', Ş: 'S', ü: 'u', Ü: 'U' }
+
+export function keyFromName(name: string): string {
+  const ascii = name.replace(/[çÇğĞıİöÖşŞüÜ]/g, (c) => TURKISH[c])
+  let key = ''
+  for (const part of ascii.split(/[^A-Za-z0-9]+/)) {
+    if (!part) continue
+    const word = part === part.toUpperCase() ? part.toLowerCase() : part
+    key += (key ? word[0].toUpperCase() : word[0].toLowerCase()) + word.slice(1)
+  }
+  if (!key || /^[0-9]/.test(key)) key = (key ? 'step_' : 'step') + key
+  return key.slice(0, 64)
+}
+
+// Alınmamış bir anahtar: "tokenAl" alınmışsa "tokenAl2", "tokenAl3"... Büyük/küçük harf farkı sayılmaz.
+export function uniqueKey(base: string, taken: string[]): string {
+  const lower = new Set(taken.map((k) => k.toLowerCase()))
+  let key = base
+  for (let n = 2; lower.has(key.toLowerCase()); n++) {
+    key = base.slice(0, 64 - String(n).length) + n
+  }
+  return key
 }
 
 // Kayıtlı bir senaryo/takım değişken sormadan çalışabilir mi? Varsayılanı eksik olan (sır olmayan) değişkenler.

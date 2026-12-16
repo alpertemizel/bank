@@ -7,8 +7,10 @@ import type { ProjectRef } from './projects'
 import type { TestRunResponse } from './testCases'
 
 // Senaryonun bir adımı: hangi projenin hangi testi, kaçıncı sırada. position 1'den başlar.
+// key: adımın anahtarı; sonraki adımlar bu adımın yanıttan çektiklerini {{steps.key.degisken}} ile kullanır.
 export type ScenarioStep = {
   position: number
+  key: string
   testCaseId: number
   testCaseName: string
   method: string
@@ -37,11 +39,13 @@ export type Scenario = {
   updatedAt: string
 }
 
-// Kaydederken adımları yalnızca test id'leri olarak, çalışma sırasıyla gönderiyoruz.
+// Kaydederken adımlar çalışma sırasıyla: test ve anahtar. Anahtar boşsa backend testin adından üretir.
+export type ScenarioStepRequest = { testCaseId: number; key: string }
+
 export type ScenarioRequest = {
   name: string
   description: string | null
-  testCaseIds: number[]
+  steps: ScenarioStepRequest[]
   // Düz metin saklanır: adı token/şifre gibi olan değişken kabul edilmez.
   defaultVariables: Record<string, string>
   datasetId: number | null
@@ -52,6 +56,8 @@ export type StepStatus = 'PASSED' | 'FAILED' | 'SKIPPED'
 
 export type ScenarioStepResult = {
   position: number
+  // Adımın anahtarı; Faz 2 öncesi geçmiş kayıtlarında yok.
+  key?: string | null
   testCaseId: number
   testCaseName: string
   // Eski (çok projeli düzen öncesi) kayıtlarda yok; bu yüzden "?".

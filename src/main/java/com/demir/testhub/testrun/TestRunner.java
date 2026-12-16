@@ -17,6 +17,9 @@ import com.demir.testhub.testcase.Extraction;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.Variables;
 import com.demir.testhub.testrun.ResponseInspector.Actual;
+import com.demir.testhub.variable.TemplateResolver;
+import com.demir.testhub.variable.TypedValue;
+import com.demir.testhub.variable.VariableContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -33,10 +36,11 @@ import java.util.Set;
 /**
  * Test motoru: bir test case'i bir ortamda çalıştırır.
  *
- * 1. {{degisken}} yerlerini doldur. Tanımsız değişken varsa istek gönderilmez, test başarısız.
+ * 1. {{...}} yerlerini doldur (kapsamlar: VariableRef; doldurma: TemplateResolver). Tanımsız değişken varsa
+ *    istek gönderilmez, test başarısız.
  * 2. İsteği gönder (RequestExecutor: SSRF, kimlik bilgisi, süre/boyut sınırları).
- * 3. Yanıttan değişkenleri çek. Çekilen değerler sonuçla birlikte döner; senaryolarda (4. hafta)
- *    bir sonraki adıma aktarılacak.
+ * 3. Yanıttan değişkenleri çek (türleriyle). Çekilenler bağlama eklenir ve sonuçla birlikte döner; senaryo
+ *    sonraki adımlara aktarır.
  * 4. Doğrulamaları uygula (beklenen değerde {{degisken}} kullanılabilir, çekilenler dahil).
  * 5. Regresyon kontrolü açıksa yanıtı referans yanıtla karşılaştır (RegressionService).
  *
@@ -61,56 +65,57 @@ public class TestRunner {
 
     /**
      * @param response  ekrana/API'ye dönecek maskeli sonuç
-     * @param variables çalıştırma sonrası tüm değişkenler (girilenler + çekilenler), MASKESİZ; yalnızca backend içinde
+     * @param extracted bu testin yanıttan çektiği değişkenler, türleriyle, MASKESİZ; yalnızca backend içinde.
+     *                  Senaryo bunları adımın anahtarıyla saklar ({{steps.login.accessToken}}).
      */
-    public record Outcome(TestRunResponse response, Map<String, String> variables) {
-    }
-
-    public Outcome run(TestCaseResponse testCase, Environment environment, Map<String, String> inputVariables) {
-        return run(testCase, environment, inputVariables, true);
+    public record Outcome(TestRunResponse response, Map<String, TypedValue> extracted) {
     }
 
     /**
+     * @param context         çalıştırmanın değişkenleri (bkz. VariableContext). Test yanıttan çektiklerini buna
+     *                        düz ad olarak EKLER: aynı testin doğrulamaları ve senaryonun sonraki adımları görsün.
      * @param regressionCheck false: regresyon kontrolü yapılmaz (sonuçta regression null). Veri setli senaryoda
      *                        (V18) her satırın girdisi farklı olduğundan yanıtlar da farklıdır; tek bir referans
      *                        yanıtla karşılaştırmak her satırda yanlış alarm verir, ilk satırın yanıtı da referans
      *                        olarak kaydedilirdi.
      */
-    public Outcome run(TestCaseResponse testCase, Environment environment, Map<String, String> inputVariables,
+    public Outcome run(TestCaseResponse testCase, Environment environment, VariableContext context,
                        boolean regressionCheck) {
         Instant startedAt = Instant.now();
-        Map<String, String> variables = new LinkedHashMap<>(inputVariables);
+        // {{env.x}} ve {{secret.x}} bu testin gittiği ortamdan okunur.
+        TemplateResolver.Lookup lookup = ref -> context.lookup(ref, environment.getId());
 
-        // 1. Değişkenleri doldur
+        // 1. Değişkenleri doldur. Gövde JSON'sa değerler türleriyle yazılır (bkz. TemplateResolver.resolveBody).
         Set<String> missing = new LinkedHashSet<>();
         RequestSpec spec = new RequestSpec(
                 testCase.method(),
                 testCase.path(),
-                resolveMap(testCase.pathParams(), variables, missing),
+                resolveMap(testCase.pathParams(), lookup, missing),
                 testCase.queryParams().stream()
-                        .map(q -> new QueryParam(q.name(), Variables.resolve(q.value(), variables, missing)))
+                        .map(q -> new QueryParam(q.name(), TemplateResolver.resolveText(q.value(), lookup, missing)))
                         .toList(),
                 testCase.headers().stream()
-                        .map(h -> new HttpHeader(h.name(), Variables.resolve(h.value(), variables, missing)))
+                        .map(h -> new HttpHeader(h.name(), TemplateResolver.resolveText(h.value(), lookup, missing)))
                         .toList(),
-                Variables.resolve(testCase.body(), variables, missing));
+                TemplateResolver.resolveBody(testCase.body(), lookup, missing));
         if (!missing.isEmpty()) {
-            return failed(testCase, environment, startedAt, variables,
-                    "Tanımsız değişken: " + String.join(", ", missing), regressionCheck);
+            return failed(testCase, environment, startedAt, "Tanımsız değişken: " + String.join(", ", missing),
+                    regressionCheck);
         }
 
         // 2. Gönder
         Execution execution;
         try {
-            execution = requestExecutor.execute(environment, spec, secretValues(variables));
+            execution = requestExecutor.execute(environment, spec, context.secretValues());
         } catch (BadRequestException | UpstreamException e) {
-            return failed(testCase, environment, startedAt, variables, e.getMessage(), regressionCheck);
+            return failed(testCase, environment, startedAt, e.getMessage(), regressionCheck);
         }
         ResponseInspector inspector = new ResponseInspector(execution);
 
         // 3. Değişken çekme. Doğrulamalardan önce: çekilen bir token (ör. accessToken) maskeleyiciye
         //    eklensin, yanıt gövdesinde ve doğrulama sonuçlarında da görünmesin.
         List<Actual> extractedValues = new ArrayList<>();
+        Map<String, TypedValue> extracted = new LinkedHashMap<>();
         for (Extraction extraction : testCase.extractions()) {
             Actual actual = switch (extraction.source()) {
                 case JSON_PATH -> inspector.jsonPath(extraction.expression());
@@ -118,10 +123,11 @@ public class TestRunner {
             };
             extractedValues.add(actual);
             if (actual.present()) {
-                variables.put(extraction.variable(), actual.value());
+                context.put(extraction.variable(), actual.typed());
+                extracted.put(extraction.variable(), actual.typed());
             }
         }
-        SecretMasker masker = execution.masker().withSecrets(secretValues(variables));
+        SecretMasker masker = execution.masker().withSecrets(context.secretValues());
         List<ExtractionResult> extractionResults = new ArrayList<>();
         for (int i = 0; i < extractedValues.size(); i++) {
             Extraction extraction = testCase.extractions().get(i);
@@ -136,7 +142,7 @@ public class TestRunner {
         // 4. Doğrulamalar
         List<AssertionResult> assertionResults = new ArrayList<>();
         for (Assertion assertion : testCase.assertions()) {
-            assertionResults.add(evaluate(assertion, inspector, variables, masker));
+            assertionResults.add(evaluate(assertion, inspector, lookup, masker));
         }
 
         boolean passed = assertionResults.stream().allMatch(AssertionResult::passed)
@@ -158,13 +164,13 @@ public class TestRunner {
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
                 environment.getName(), startedAt, passed, null, exchange, assertionResults, extractionResults,
                 regression, null);
-        return new Outcome(response, variables);
+        return new Outcome(response, extracted);
     }
 
     private static AssertionResult evaluate(Assertion assertion, ResponseInspector inspector,
-                                            Map<String, String> variables, SecretMasker masker) {
+                                            TemplateResolver.Lookup lookup, SecretMasker masker) {
         Set<String> missing = new LinkedHashSet<>();
-        String expected = Variables.resolve(assertion.expected(), variables, missing);
+        String expected = TemplateResolver.resolveText(assertion.expected(), lookup, missing);
         if (!missing.isEmpty()) {
             return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(),
                     masker.maskText(expected), false, null, "Tanımsız değişken: " + String.join(", ", missing));
@@ -175,27 +181,20 @@ public class TestRunner {
                 outcome.message());
     }
 
-    private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt,
-                           Map<String, String> variables, String error, boolean regressionCheck) {
+    private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt, String error,
+                           boolean regressionCheck) {
         log.info("Test çalıştırılamadı: '{}' ortam={} -> {}", testCase.name(), environment.getName(), error);
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
                 environment.getName(), startedAt, false, error, null, List.of(), List.of(),
                 regressionCheck ? regressionService.check(testCase, environment, null, false, startedAt) : null, null);
-        return new Outcome(response, variables);
+        return new Outcome(response, Map.of());
     }
 
-    private static Map<String, String> resolveMap(Map<String, String> values, Map<String, String> variables,
+    private static Map<String, String> resolveMap(Map<String, String> values, TemplateResolver.Lookup lookup,
                                                   Set<String> missing) {
         Map<String, String> result = new HashMap<>();
-        values.forEach((name, value) -> result.put(name, Variables.resolve(value, variables, missing)));
+        values.forEach((name, value) -> result.put(name, TemplateResolver.resolveText(value, lookup, missing)));
         return result;
-    }
-
-    private static List<String> secretValues(Map<String, String> variables) {
-        return variables.entrySet().stream()
-                .filter(e -> isSecretName(e.getKey()) && e.getValue() != null)
-                .map(Map.Entry::getValue)
-                .toList();
     }
 
     static boolean isSecretName(String name) {

@@ -13,6 +13,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -47,6 +48,11 @@ public class Dataset {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "data_rows", nullable = false)
     private List<Map<String, String>> rows = new ArrayList<>();
+
+    // Sütun türleri (V19): {"amount": "NUMBER"}. Her sütun yazılır (TEXT olanlar da); bkz. ColumnType.
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "column_types", nullable = false)
+    private Map<String, ColumnType> columnTypes = new LinkedHashMap<>();
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
@@ -87,13 +93,18 @@ public class Dataset {
         return rows;
     }
 
+    public Map<String, ColumnType> getColumnTypes() {
+        return columnTypes;
+    }
+
     /**
-     * İçeriği (sütunlar + satırlar) birlikte değiştirir: ikisi hep birbirine uygun olmalı.
+     * İçeriği (sütunlar + türleri + satırlar) birlikte değiştirir: üçü hep birbirine uygun olmalı.
      * Yeni liste nesneleri atıyoruz; Hibernate JSON sütunlarındaki değişikliği eski ve yeni değeri
      * karşılaştırarak fark eder.
      */
     public void setContent(DatasetContent content) {
         this.columns = new ArrayList<>(content.columns());
+        this.columnTypes = new LinkedHashMap<>(content.columnTypes());
         this.rows = new ArrayList<>(content.rows());
     }
 

@@ -47,9 +47,24 @@ public class RunHistoryService {
         this.auditService = auditService;
     }
 
+    /**
+     * Çalıştırma BAŞLARKEN geçmiş kaydının numarasını ayırır; kayıt çalıştırma bitince bu numarayla yazılır
+     * (record). Böylece {{run.id}} çalıştırma sürerken de bilinir: istekler "X-Correlation-Id: testhub-207" gibi
+     * bir başlık taşıyabilir, geçmişteki #207 ile hedef servisin logları eşleşir.
+     *
+     * Çalıştırma yarıda hata verirse (ör. 400) ayrılan numara kullanılmaz; numaralarda boşluk olur, sorun değil
+     * (PostgreSQL dizileri zaten geri sarılmaz).
+     *
+     * readOnly DEĞİL: nextval() salt okunur transaction'da çalışmaz.
+     */
+    @Transactional
+    public long reserveId() {
+        return runRecordRepository.nextId();
+    }
+
     @Transactional
     public Long record(NewRun run) {
-        RunRecord record = new RunRecord(run.projectId(), run.projectIds(), run.kind(), run.targetId(),
+        RunRecord record = new RunRecord(run.id(), run.projectId(), run.projectIds(), run.kind(), run.targetId(),
                 run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(), run.durationMs(),
                 run.passed(), run.passedCount(), run.totalCount(), jsonMapper.writeValueAsString(run.result()),
                 run.trigger());
