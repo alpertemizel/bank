@@ -1,5 +1,5 @@
-import { RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { listProjects, type Project } from '../api/projects'
@@ -19,7 +19,8 @@ const tabs: { key: string; kind: RunKind; label: string; empty: string }[] = [
 
 // "/runs": çalıştırma geçmişi. Her sekmede tek tür; kayıtlar en yeni üstte olacak şekilde sıralı.
 // Proje filtresi seçilirse yalnızca o projeye dokunan çalıştırmalar (çok projeli senaryolar dahil) görünür.
-// Bir satıra tıklanınca o çalıştırmanın sonucu, çalıştırma anındaki görünümüyle aynen açılır.
+// Bir satırın herhangi bir yerine tıklanınca o çalıştırmanın sonucu, çalıştırma anındaki görünümüyle, satırın hemen
+// altında açılır; tekrar tıklanınca kapanır.
 export default function RunHistoryPage() {
   // Proje filtresi adreste: /runs?projectId=3. Böylece başka sayfadan "bu projenin geçmişi"ne link verilebilir
   // ve sayfa yenilenince filtre kaybolmaz. useSearchParams: adresin "?..." kısmını okur/yazar.
@@ -37,6 +38,19 @@ export default function RunHistoryPage() {
   const [detail, setDetail] = useState<RunDetail | null>(null)
   // Manuel "Yenile" düğmesi için: arttıkça liste tekrar yüklenir.
   const [reloadCount, setReloadCount] = useState(0)
+  // Tablo kaydırma kutusunun görünen genişliği. Ayrıntı satırı tablonun içinde ama tablo ekrandan genişse
+  // ayrıntı da onunla genişlemesin diye bu genişliğe sabitlenir (yoksa sonucu okumak için yana kaydırmak gerekirdi).
+  const scrollBox = useRef<HTMLDivElement>(null)
+  const [boxWidth, setBoxWidth] = useState<number | null>(null)
+
+  useEffect(() => {
+    const box = scrollBox.current
+    if (!box) return
+    // ResizeObserver: öğenin boyutu değişince (pencere daralınca, menü açılınca) haber verir.
+    const observer = new ResizeObserver(() => setBoxWidth(box.clientWidth))
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [data])
 
   // Proje/tür filtresi, sayfa ya da "Yenile" değişince listeyi yükle.
   useEffect(() => {
@@ -157,7 +171,7 @@ export default function RunHistoryPage() {
             </p>
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div ref={scrollBox} className="overflow-x-auto">
                 <table className="table whitespace-nowrap">
                   <thead>
                     <tr>
@@ -171,37 +185,66 @@ export default function RunHistoryPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {data.items.map((run) => (
-                      <tr key={run.id} className={detail?.summary.id === run.id ? 'table-active' : undefined}>
-                        <td className="ps-0 text-muted">{new Date(run.startedAt).toLocaleString('tr-TR')}</td>
-                        <td className="font-semibold">
-                          {run.targetName}
-                          {run.trigger === 'SCHEDULE' && (
-                            <span className="badge badge-subtle-info ms-2 font-normal" title="Zamanlayıcı başlattı">zamanlanmış</span>
+                    {data.items.map((run) => {
+                      const open = detail?.summary.id === run.id
+                      // Klavyeyle de açılabilsin: satıra Tab ile gelinip Enter ya da boşlukla açılır.
+                      const onKey = (e: KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          void openDetail(run.id)
+                        }
+                      }
+                      return (
+                        <Fragment key={run.id}>
+                          <tr
+                            className={`cursor-pointer hover:bg-subtle ${open ? 'table-active' : ''}`}
+                            onClick={() => void openDetail(run.id)}
+                            onKeyDown={onKey}
+                            tabIndex={0}
+                            aria-expanded={open}
+                            title={open ? 'Ayrıntıyı kapat' : 'Ayrıntıyı göster'}
+                          >
+                            <td className="ps-0 text-muted">{new Date(run.startedAt).toLocaleString('tr-TR')}</td>
+                            <td className="font-semibold">
+                              {run.targetName}
+                              {run.trigger === 'SCHEDULE' && (
+                                <span className="badge badge-subtle-info ms-2 font-normal" title="Zamanlayıcı başlattı">zamanlanmış</span>
+                              )}
+                            </td>
+                            <td>
+                              <div className="flex flex-wrap gap-1">
+                                {run.projectIds.map((id) => <StepProject key={id} name={projectNameById.get(id) ?? `#${id}`} />)}
+                              </div>
+                            </td>
+                            <td className="max-w-xs truncate" title={run.environmentName}>{run.environmentName}</td>
+                            <td>
+                              <span className={`badge ${run.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}>
+                                {run.passed ? 'GEÇTİ' : 'KALDI'}
+                              </span>
+                              {run.kind !== 'TEST' && (
+                                <span className="ms-2 text-sm text-muted">{run.passedCount}/{run.totalCount}</span>
+                              )}
+                            </td>
+                            <td className="text-end text-muted">{run.durationMs} ms</td>
+                            <td className="pe-0 text-end text-muted">
+                              {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+                            </td>
+                          </tr>
+                          {open && detail && (
+                            // Ayrıntı tıklanan satırın hemen altında: kullanıcı sonucu tıkladığı yerde görür.
+                            <tr>
+                              <td colSpan={7} className="p-0">
+                                {/* sticky left-0: tablo yana kaydırılsa bile ayrıntı görünen alanda kalır. */}
+                                <div className="sticky left-0 whitespace-normal pb-4"
+                                  style={boxWidth === null ? undefined : { width: boxWidth }}>
+                                  <RunDetailView detail={detail} />
+                                </div>
+                              </td>
+                            </tr>
                           )}
-                        </td>
-                        <td>
-                          <div className="flex flex-wrap gap-1">
-                            {run.projectIds.map((id) => <StepProject key={id} name={projectNameById.get(id) ?? `#${id}`} />)}
-                          </div>
-                        </td>
-                        <td className="max-w-xs truncate" title={run.environmentName}>{run.environmentName}</td>
-                        <td>
-                          <span className={`badge ${run.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}>
-                            {run.passed ? 'GEÇTİ' : 'KALDI'}
-                          </span>
-                          {run.kind !== 'TEST' && (
-                            <span className="ms-2 text-sm text-muted">{run.passedCount}/{run.totalCount}</span>
-                          )}
-                        </td>
-                        <td className="text-end text-muted">{run.durationMs} ms</td>
-                        <td className="pe-0 text-end">
-                          <button className="btn btn-text-primary btn-sm" onClick={() => void openDetail(run.id)}>
-                            {detail?.summary.id === run.id ? 'Kapat' : 'Ayrıntı'}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                        </Fragment>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -224,25 +267,29 @@ export default function RunHistoryPage() {
             </>
           )}
 
-          {/* key: başka bir kayıt açılınca sonuç bileşeni sıfırdan kurulsun (açık adım/test seçimi taşınmasın). */}
-          {detail?.kind === 'TEST' && (
-            <TestRunResult
-              key={detail.summary.id}
-              result={detail.result}
-              projectId={detail.result.projectId ?? detail.summary.projectIds[0]}
-              runId={detail.summary.id}
-            />
-          )}
-          {detail?.kind === 'SCENARIO' && (
-            <ScenarioRunResult key={detail.summary.id} result={detail.result} fallbackProjectId={singleProject(detail)} />
-          )}
-          {detail?.kind === 'SUITE' && (
-            <SuiteRunResult key={detail.summary.id} result={detail.result} fallbackProjectId={singleProject(detail)} />
-          )}
         </div>
       </div>
     </>
   )
+}
+
+// Açılan kaydın sonucu; türüne göre test, senaryo ya da test seti görünümü.
+// key: başka bir kayıt açılınca sonuç bileşeni sıfırdan kurulsun (açık adım/test seçimi taşınmasın).
+function RunDetailView({ detail }: { detail: RunDetail }) {
+  if (detail.kind === 'TEST') {
+    return (
+      <TestRunResult
+        key={detail.summary.id}
+        result={detail.result}
+        projectId={detail.result.projectId ?? detail.summary.projectIds[0]}
+        runId={detail.summary.id}
+      />
+    )
+  }
+  if (detail.kind === 'SCENARIO') {
+    return <ScenarioRunResult key={detail.summary.id} result={detail.result} fallbackProjectId={singleProject(detail)} />
+  }
+  return <SuiteRunResult key={detail.summary.id} result={detail.result} fallbackProjectId={singleProject(detail)} />
 }
 
 // Eski (tek projeli) kayıtlarda adımların projesi yazılı değil; kayıt tek projeye aitse o proje kullanılır.
