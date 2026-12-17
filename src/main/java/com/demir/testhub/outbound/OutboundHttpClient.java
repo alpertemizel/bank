@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
@@ -40,7 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   başlığımız başka bir sunucuya taşınabilirdi.
  * - Süre sınırları: bağlantı (connect-timeout) ve isteğin tamamı (response-timeout).
  * - Boyut sınırı: yanıt gövdesinin en fazla max-response-size kadarı okunur.
- * - Çerez saklanmaz, otomatik tekrar deneme yok: her istek bağımsız ve bir kez gönderilir.
+ * - Çerez saklanmaz, otomatik tekrar deneme yok: her istek bağımsız ve bir kez gönderilir. Tekrar denemeye
+ *   testin ayarına ve metoduna bakarak üst katman karar verir (bkz. RetryPolicy).
  *
  * Spring uygulama kapanırken public close() metodunu kendisi çağırır; açık bağlantılar kapanır.
  */
@@ -137,7 +139,13 @@ public class OutboundHttpClient implements AutoCloseable {
         }
     }
 
-    /** Teknik hatayı kullanıcının anlayacağı bir mesaja çevirir. Mesajlara başlık/gövde koymuyoruz (sır olabilir). */
+    /**
+     * Teknik hatayı kullanıcının anlayacağı bir mesaja çevirir. Mesajlara başlık/gövde koymuyoruz (sır olabilir).
+     *
+     * Hatanın, istek gönderilmeden ÖNCE mi SONRA mı olduğunu da işaretler (UpstreamException.mayHaveBeenDelivered):
+     * bağlantı kurulamadıysa istek sunucuya hiç ulaşmamıştır. Diğer her durumda (zaman aşımı, bağlantının kopması,
+     * tanınmayan hata) ulaşmış olabilir: emin olamadığımızda "ulaşmış olabilir" demek bankacılıkta güvenli taraftır.
+     */
     private RuntimeException translate(IOException e, boolean timedOut, URI uri) {
         String target = uri.getHost() + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
         GuardedDnsResolver.BlockedHostException blocked = findCause(e, GuardedDnsResolver.BlockedHostException.class);
@@ -146,7 +154,7 @@ public class OutboundHttpClient implements AutoCloseable {
         }
         if (timedOut || e instanceof SocketTimeoutException) {
             return new UpstreamException(HttpStatus.GATEWAY_TIMEOUT,
-                    "Hedef sistem " + responseTimeoutMs / 1000 + " sn içinde yanıt vermedi: " + target);
+                    "Hedef sistem " + describeTimeout() + " içinde yanıt vermedi: " + target, true);
         }
         if (e instanceof ConnectTimeoutException) {
             return new UpstreamException(HttpStatus.GATEWAY_TIMEOUT, "Hedef sisteme bağlantı zaman aşımına uğradı: " + target);
@@ -157,11 +165,21 @@ public class OutboundHttpClient implements AutoCloseable {
         if (e instanceof ConnectException) {
             return new UpstreamException(HttpStatus.BAD_GATEWAY, "Hedef sisteme bağlanılamadı: " + target);
         }
-        if (findCause(e, SSLException.class) != null) {
+        if (findCause(e, SSLHandshakeException.class) != null) {
+            // El sıkışması bağlantı kurulurken olur: istek henüz gönderilmemiştir.
             return new UpstreamException(HttpStatus.BAD_GATEWAY, "TLS/SSL hatası (sertifika?): " + target);
         }
+        if (findCause(e, SSLException.class) != null) {
+            return new UpstreamException(HttpStatus.BAD_GATEWAY, "TLS/SSL hatası: " + target, true);
+        }
+        // Ör. NoHttpResponseException (sunucu yanıt vermeden bağlantıyı kapattı), "Connection reset".
         return new UpstreamException(HttpStatus.BAD_GATEWAY,
-                "Hedef sistemle iletişim hatası (" + e.getClass().getSimpleName() + "): " + target);
+                "Hedef sistemle iletişim hatası (" + e.getClass().getSimpleName() + "): " + target, true);
+    }
+
+    // 30000 ms → "30 sn"; testlerdeki 500 ms gibi kısa süreler → "500 ms".
+    private String describeTimeout() {
+        return responseTimeoutMs % 1000 == 0 ? responseTimeoutMs / 1000 + " sn" : responseTimeoutMs + " ms";
     }
 
     // Exception'lar iç içe sarılabilir (getCause zinciri); istediğimiz tipi zincirin her halkasında arıyoruz.

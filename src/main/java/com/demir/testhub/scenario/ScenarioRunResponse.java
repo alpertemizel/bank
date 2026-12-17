@@ -54,8 +54,12 @@ public record ScenarioRunResponse(
      *
      * Koşulu sağlanmadığı için atlanan adım senaryoyu KALDIRMAZ: "EFT değilse bu adımı atla" bilerek kurulmuş bir
      * daldır. Bu yüzden geçen adım sayısına (passedSteps) da girer; "3/3 adım" = hiçbir adım kalmadı.
+     *
+     * AMBIGUOUS (Faz 4a): veriyi değiştiren istek gönderildi ama yanıt gelmedi; işlemin yapılıp yapılmadığı bilinmiyor.
+     * Kalan sayılır ve senaryo durur: sonraki adımlar bilinmeyen bir duruma dayanırdı. İterasyonda bir adım belirsizse
+     * iterasyon da AMBIGUOUS olur.
      */
-    public enum StepStatus { PASSED, FAILED, SKIPPED }
+    public enum StepStatus { PASSED, FAILED, SKIPPED, AMBIGUOUS }
 
     /**
      * @param key        adımın anahtarı (V19); eski kayıtlarda (Faz 2 öncesi geçmiş) yok, null

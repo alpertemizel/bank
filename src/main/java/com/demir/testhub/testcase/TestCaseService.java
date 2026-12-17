@@ -10,6 +10,7 @@ import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.outbound.HttpHeader;
 import com.demir.testhub.outbound.RequestRules;
+import com.demir.testhub.outbound.RetryPolicy;
 import com.demir.testhub.project.Project;
 import com.demir.testhub.project.ProjectRepository;
 import org.springframework.stereotype.Service;
@@ -98,12 +99,14 @@ public class TestCaseService {
         }
         String oldName = testCase.getName();
         String oldRequest = testCase.getHttpMethod() + " " + testCase.getPath();
+        int oldRetries = testCase.getRetryAttempts();
         apply(testCase, projectId, name, request);
         // Başlık, gövde ve doğrulamaların ayrıntısı kayda girmez (uzun olabilir, gövdede hassas veri olabilir);
         // ad ve istek satırı yeter.
         String changes = new Changes()
                 .add("Ad", oldName, name)
                 .add("İstek", oldRequest, testCase.getHttpMethod() + " " + testCase.getPath())
+                .add("Tekrar deneme", oldRetries, testCase.getRetryAttempts())
                 .summaryOr("Ad ve istek satırı aynı; başlık, gövde ya da doğrulamalar güncellendi");
         auditService.record(projectId, AuditAction.UPDATE, AuditTargetType.TEST_CASE, id, name, changes);
         // saveAndFlush: updatedAt'in yanıtta güncel görünmesi için değişikliği hemen veritabanına yaz.
@@ -147,6 +150,7 @@ public class TestCaseService {
         testCase.setExtractions(AssertionRules.normalizeExtractions(request.extractions()));
         testCase.setRegressionEnabled(Boolean.TRUE.equals(request.regressionEnabled()));
         testCase.setRegressionIgnorePaths(IgnorePath.normalize(request.regressionIgnorePaths()));
+        testCase.setRetryAttempts(RetryPolicy.checkRetryAttempts(method, request.retryAttempts()));
         checkPlaceholders(testCase);
     }
 

@@ -1,4 +1,14 @@
-import { CheckCircle2, ChevronDown, ChevronRight, GitBranch, MinusCircle, Timer, Variable, XCircle } from 'lucide-react'
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  GitBranch,
+  MinusCircle,
+  Timer,
+  TriangleAlert,
+  Variable,
+  XCircle,
+} from 'lucide-react'
 import { useState } from 'react'
 import { environmentsLabel } from '../api/environments'
 import {
@@ -17,11 +27,24 @@ const statusLabels: Record<StepStatus, string> = {
   PASSED: 'Geçti',
   FAILED: 'Kaldı',
   SKIPPED: 'Atlandı',
+  AMBIGUOUS: 'Belirsiz',
+}
+
+// Kullanıcının önce bakmak isteyeceği durumlar: kalan ve belirsiz (işlem yapıldı mı bilinmiyor).
+function needsAttention(status: StepStatus): boolean {
+  return status === 'FAILED' || status === 'AMBIGUOUS'
+}
+
+function messageColor(status: StepStatus): string {
+  if (status === 'FAILED') return 'text-danger'
+  if (status === 'AMBIGUOUS') return 'text-warning'
+  return 'text-muted'
 }
 
 function StatusIcon({ status }: { status: StepStatus }) {
   if (status === 'PASSED') return <CheckCircle2 size={18} className="text-success" aria-hidden />
   if (status === 'FAILED') return <XCircle size={18} className="text-danger" aria-hidden />
+  if (status === 'AMBIGUOUS') return <TriangleAlert size={18} className="text-warning" aria-hidden />
   return <MinusCircle size={18} className="text-muted" aria-hidden />
 }
 
@@ -35,12 +58,20 @@ type Props = { result: ScenarioRunResponse; fallbackProjectId?: number }
 
 export default function ScenarioRunResult({ result, fallbackProjectId }: Props) {
   const counts = runCounts(result)
+  const ambiguousSteps = [...result.steps, ...(result.iterations ?? []).flatMap((it) => it.steps)].filter(
+    (s) => s.status === 'AMBIGUOUS',
+  ).length
   return (
     <div className="mt-6 border-t border-subtle pt-5">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <span className={`badge ${result.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}>
           {result.passed ? 'GEÇTİ' : 'KALDI'}
         </span>
+        {ambiguousSteps > 0 && (
+          <span className="badge badge-subtle-warning" title="İşlemin yapılıp yapılmadığı bilinmiyor; ayrıca kontrol edin">
+            {ambiguousSteps} BELİRSİZ ADIM
+          </span>
+        )}
         <span className="font-semibold">{result.scenarioName}</span>
         <span className="text-sm text-muted">
           {environmentsLabel(result.environments, result.environmentName)} · {new Date(result.startedAt).toLocaleTimeString('tr-TR')} · {result.durationMs} ms
@@ -73,7 +104,7 @@ function IterationTable({ result, iterations, fallbackProjectId }: {
   iterations: IterationResult[]
   fallbackProjectId?: number
 }) {
-  const firstFailed = iterations.find((it) => it.status === 'FAILED')?.index ?? null
+  const firstFailed = iterations.find((it) => needsAttention(it.status))?.index ?? null
   const [openIndex, setOpenIndex] = useState<number | null>(firstFailed)
   const stepCount = result.totalIterations ? Math.round(result.totalSteps / result.totalIterations) : 0
 
@@ -141,7 +172,7 @@ function dataSummary(data: Record<string, string>): string {
 // sağlanmadı…", "2000 ms beklendi.") ve koşul. Açılınca test adımında ayrıntılı sonuç, atama adımında atananlar.
 function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; fallbackProjectId?: number }) {
   // Başta ilk kalan adım açık gelsin: kullanıcı en çok onu merak eder.
-  const firstFailed = steps.find((s) => s.status === 'FAILED')?.position ?? null
+  const firstFailed = steps.find((s) => needsAttention(s.status))?.position ?? null
   const [openPosition, setOpenPosition] = useState<number | null>(firstFailed)
 
   return (
@@ -176,7 +207,7 @@ function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; f
                 </span>
               )}
               {step.message && (
-                <span className={`text-sm ${step.status === 'FAILED' ? 'text-danger' : 'text-muted'}`}>{step.message}</span>
+                <span className={`text-sm ${messageColor(step.status)}`}>{step.message}</span>
               )}
               {hasDetail && (
                 <span className="ms-auto text-muted">{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>

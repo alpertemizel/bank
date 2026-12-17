@@ -26,6 +26,12 @@
       "port": 8081
     },
     {
+      "name": "backend-verify-short-timeout",
+      "runtimeExecutable": "C:/Users/Alper Pc/IdeaProjects/demirbank/mvnw.cmd",
+      "runtimeArgs": ["spring-boot:run", "-Dspring-boot.run.arguments=--server.port=8081 --testhub.outbound.response-timeout=3s"],
+      "port": 8081
+    },
+    {
       "name": "frontend-verify",
       "runtimeExecutable": "cmd",
       "runtimeArgs": ["/c", "set BACKEND_URL=http://localhost:8081&& npm --prefix frontend run dev -- --port 5174 --strictPort --bypass-lock"],

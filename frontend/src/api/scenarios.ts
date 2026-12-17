@@ -86,7 +86,8 @@ export type ScenarioRequest = {
 
 // SKIPPED: adım hiç çalıştırılmadı (result null): önceki bir adım kaldı, süre sınırı doldu ya da adımın koşulu
 // sağlanmadı (message hangisi olduğunu söyler). Koşulla atlanan adım senaryoyu kaldırmaz.
-export type StepStatus = 'PASSED' | 'FAILED' | 'SKIPPED'
+// AMBIGUOUS: veriyi değiştiren istek yanıtsız kaldı, işlemin yapılıp yapılmadığı bilinmiyor; kalan sayılır, senaryo durur.
+export type StepStatus = 'PASSED' | 'FAILED' | 'SKIPPED' | 'AMBIGUOUS'
 
 // "Değişken ata" adımında bir atamanın sonucu. Değerler maskeli (sır adlı değişkende "****").
 export type AssignedVariable = {

@@ -105,7 +105,7 @@ public class SuiteRunService {
                 // Her test başlangıç bağlamının KOPYASIYLA çalışır: bir testin yanıttan çektiği değişken
                 // diğerine geçmez, her test aynı başlangıç değerleriyle başlar.
                 TestRunResponse result = testRunner.run(testCase,
-                        environments.get(testCase.projectId()).environment(), start.copy(), true).response();
+                        environments.get(testCase.projectId()).environment(), start.copy(), true, deadline).response();
                 if (result.passed()) {
                     passedTests++;
                 }

@@ -53,6 +53,9 @@ testhub:
     connect-timeout: 5s       # bağlantı kurma
     response-timeout: 30s     # isteğin tamamı
     max-response-size: 1MB    # yanıt gövdesinin fazlası kesilir
+    # Tekrar deneme (testte açıksa, yalnızca GET/HEAD/OPTIONS; bkz. RetryPolicy).
+    retry-base-delay: 1s      # ilk tekrardan önce; sonra 2 sn, 4 sn
+    max-retry-after: 30s      # sunucu Retry-After ile daha uzun beklemeyi isterse tekrar denenmez
   # Platformun bütününü koruyan sınırlar (bkz. LimitProperties, RunLimiter, RequestSizeFilter).
   limits:
     max-concurrent-runs: 8              # tüm platformda aynı anda çalışabilen test/senaryo/takım/Explorer isteği

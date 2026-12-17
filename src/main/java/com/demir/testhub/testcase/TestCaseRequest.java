@@ -56,7 +56,12 @@ public record TestCaseRequest(
         Boolean regressionEnabled,
 
         // Karşılaştırmada yok sayılacak alanlar, ör. "$.id", "$.items[*].createdAt" (bkz. IgnorePath)
-        List<String> regressionIgnorePaths
+        List<String> regressionIgnorePaths,
+
+        // Geçici hatada (bağlantı hatası, zaman aşımı, 429, 502-504) kaç kez yeniden gönderilsin. Gönderilmezse 0.
+        // Yalnızca GET/HEAD/OPTIONS, en fazla RetryPolicy.MAX_RETRIES: veriyi değiştiren istek tekrarlanırsa işlem iki
+        // kez yapılabilir. Denetim RetryPolicy.checkRetryAttempts'te (anlaşılır hata mesajı için orada, tek yerde).
+        Integer retryAttempts
 ) {
 
     // Kayıtta ve logda gövde/başlık değerleri görünmesin (sentetik de olsa kart no benzeri veri olabilir).

@@ -208,7 +208,7 @@ public class ScenarioRunService {
             List<StepResult> results = detailed
                     ? outcome.results()
                     : outcome.results().stream().map(StepResult::compact).toList();
-            iterations.add(new IterationResult(index, row, passed ? StepStatus.PASSED : StepStatus.FAILED,
+            iterations.add(new IterationResult(index, row, iterationStatus(passed, outcome.results()),
                     outcome.passedSteps(), iterationMs, detailed, results));
         }
 
@@ -275,9 +275,15 @@ public class ScenarioRunService {
                 case REQUEST -> {
                     TestCaseResponse testCase = step.testCase();
                     TestRunner.Outcome outcome = testRunner.run(testCase,
-                            environments.get(testCase.projectId()).environment(), context, regressionCheck, step.key());
-                    yield view.result(outcome.response().passed() ? StepStatus.PASSED : StepStatus.FAILED, condition,
-                            null, null, null, outcome.response());
+                            environments.get(testCase.projectId()).environment(), context, regressionCheck, step.key(), deadline);
+                    TestRunResponse response = outcome.response();
+                    StepStatus status = response.passed() ? StepStatus.PASSED
+                            : response.ambiguous() ? StepStatus.AMBIGUOUS : StepStatus.FAILED;
+                    yield view.result(status, condition,
+                            status == StepStatus.AMBIGUOUS
+                                    ? "Sonuç belirsiz; kalan adımlar çalıştırılmadı (bilinmeyen bir duruma dayanırlardı)."
+                                    : null,
+                            null, null, response);
                 }
                 case DELAY -> {
                     Duration wait = Duration.ofMillis(step.step().delayMs());
@@ -305,6 +311,15 @@ public class ScenarioRunService {
             }
         }
         return new StepsOutcome(results, passedSteps, stopReason);
+    }
+
+    // Belirsiz bir adım iterasyonu da belirsiz yapar: o satırın verisiyle işlemin yapılıp yapılmadığı bilinmiyor.
+    private static StepStatus iterationStatus(boolean passed, List<StepResult> steps) {
+        if (passed) {
+            return StepStatus.PASSED;
+        }
+        return steps.stream().anyMatch(s -> s.status() == StepStatus.AMBIGUOUS) ? StepStatus.AMBIGUOUS
+                : StepStatus.FAILED;
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.demir.testhub.execution;
 
+import com.demir.testhub.common.UpstreamException;
 import com.demir.testhub.environment.AuthHeader;
 import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentCredentialService;
@@ -63,7 +64,13 @@ public class RequestExecutor {
         urlGuard.validate(uri.toString());
 
         List<HttpHeader> headers = RequestRules.normalizeHeaders(spec.headers());
-        Optional<AuthHeader> auth = credentialService.authHeader(environment);
+        Optional<AuthHeader> auth;
+        try {
+            auth = credentialService.authHeader(environment);
+        } catch (UpstreamException e) {
+            // OAuth2 token isteği yanıtsız kaldıysa bile ASIL istek henüz gönderilmedi: sonuç belirsiz değil.
+            throw new UpstreamException(e.getStatus(), e.getMessage());
+        }
         // Kullanıcı aynı başlığı elle yazdıysa onunki geçerli: ör. bilerek yanlış token ile "401 dönüyor mu?" denemesi.
         auth.filter(a -> !hasHeader(headers, a.name()))
                 .ifPresent(a -> headers.add(new HttpHeader(a.name(), a.value())));

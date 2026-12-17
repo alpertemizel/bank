@@ -65,7 +65,7 @@ public class TestRunService {
             runId = runHistoryService.reserveId();
             VariableContext context = VariableContext.start(request.variables(), environmentValues,
                     new RunInfo(runId, 1, Instant.now()));
-            result = testRunner.run(testCase, environment, context, true).response();
+            result = testRunner.run(testCase, environment, context, true, runLimiter.startDeadline()).response();
         }
 
         long durationMs = Duration.between(result.startedAt(), Instant.now()).toMillis();

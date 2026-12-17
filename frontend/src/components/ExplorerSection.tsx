@@ -11,9 +11,11 @@ import {
   type Extraction,
   type TestCase,
   type TestCaseRequest,
+  isSafeMethod,
 } from '../api/testCases'
 import AssertionsEditor from './AssertionsEditor'
 import RegressionSettings, { ignorePathsFromText } from './RegressionSettings'
+import RetrySettings from './RetrySettings'
 import KeyValueEditor from './KeyValueEditor'
 import VariableGuide from './VariableGuide'
 import ResponseViewer from './ResponseViewer'
@@ -89,6 +91,7 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
   const [extractions, setExtractions] = useState<Extraction[]>(testCase?.extractions ?? [])
   const [regressionEnabled, setRegressionEnabled] = useState(testCase?.regressionEnabled ?? false)
   const [ignoreText, setIgnoreText] = useState((testCase?.regressionIgnorePaths ?? []).join('\n'))
+  const [retryAttempts, setRetryAttempts] = useState(testCase?.retryAttempts ?? 0)
   const apiEndpointId = testCase?.apiEndpointId ?? endpoint?.id ?? null
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
@@ -148,6 +151,8 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
         regressionEnabled,
         // Kontrol kapatılsa da liste saklanır: yeniden açınca baştan yazmak gerekmesin.
         regressionIgnorePaths: ignorePathsFromText(ignoreText),
+        // Method sonradan POST'a çevrildiyse eski seçim gönderilmez (backend reddederdi).
+        retryAttempts: isSafeMethod(method) ? retryAttempts : 0,
       }
       const saved =
         savedTestId === null || asNew
@@ -295,6 +300,9 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
             onExtractionsChange={setExtractions}
             variables={requestVariables}
           />
+        </div>
+        <div className="mb-4 border-t border-subtle pt-4">
+          <RetrySettings method={method} value={retryAttempts} onChange={setRetryAttempts} />
         </div>
         <div className="mb-4 border-t border-subtle pt-4">
           <RegressionSettings

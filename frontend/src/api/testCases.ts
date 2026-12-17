@@ -55,6 +55,18 @@ export type TestCaseRequest = {
   regressionEnabled: boolean
   // Karşılaştırmada yok sayılacak alanlar: "$.id", "$.items[*].createdAt" gibi.
   regressionIgnorePaths: string[]
+  // Geçici hatada (bağlantı hatası, zaman aşımı, 429, 502-504) kaç kez yeniden gönderilsin. 0 = tekrar denenmez.
+  // Yalnızca güvenli metodlarda (SAFE_METHODS) 0'dan büyük olabilir.
+  retryAttempts: number
+}
+
+// Tekrar deneme kuralları (backend: RetryPolicy).
+export const MAX_RETRIES = 3
+// Veriyi değiştirmeyen metodlar: tekrar göndermek zarar vermez. POST bir ödeme tekrarlanırsa çift ödeme olur.
+export const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS']
+
+export function isSafeMethod(method: string): boolean {
+  return SAFE_METHODS.includes(method.toUpperCase())
 }
 
 // Backend'deki TestCaseResponse. "&": TestCaseRequest'in tüm alanları + aşağıdakiler (tip birleştirme).
@@ -81,6 +93,19 @@ export type ExtractionResult = Extraction & {
   message: string | null
 }
 
+// Bir gönderim denemesi (tekrar deneme açıkken).
+export type RunAttempt = {
+  number: number
+  // Yanıtın durum kodu; yanıt alınamadıysa null (o zaman error dolu).
+  status: number | null
+  durationMs: number
+  error: string | null
+  // Bu denemeden ÖNCE beklenen süre; ilk denemede null.
+  waitedMs: number | null
+  // Bu denemeden sonra neden tekrar denenmediği (Retry-After çok uzun, süre sınırı); yoksa null.
+  note: string | null
+}
+
 export type TestRunResponse = {
   testCaseId: number
   // Testin projesi. Senaryo/takım adımlarında her adım farklı projeden olabilir; eski kayıtlarda alan yok.
@@ -90,6 +115,9 @@ export type TestRunResponse = {
   environmentName: string
   startedAt: string
   passed: boolean
+  // BELİRSİZ: veriyi değiştiren istek (POST...) gönderildi ama yanıt gelmedi; işlem yapılmış da olabilir, yapılmamış
+  // da. passed false'tur (kalan sayılır), ekranda turuncu gösterilir. Faz 4a öncesi kayıtlarda alan yok.
+  ambiguous?: boolean
   // İstek hiç gönderilemediyse nedeni (tanımsız değişken, bağlantı hatası...); o zaman exchange null.
   error: string | null
   exchange: ExplorerResponse | null
@@ -97,6 +125,8 @@ export type TestRunResponse = {
   extractions: ExtractionResult[]
   // Regresyon kontrolü kapalıysa null.
   regression: RegressionResult | null
+  // İstek birden çok kez gönderildiyse (ya da tekrar denenmeme nedeni varsa) denemeler; yoksa null/yok.
+  attempts?: RunAttempt[] | null
   // Geçmiş kaydının id'si; yalnızca test tek başına çalıştırıldığında dolu (senaryo/takım adımında null).
   runId: number | null
 }

@@ -1,11 +1,9 @@
 package com.demir.testhub.testrun;
 
-import com.demir.testhub.common.BadRequestException;
-import com.demir.testhub.common.UpstreamException;
 import com.demir.testhub.environment.Environment;
 import com.demir.testhub.execution.ExchangeView;
 import com.demir.testhub.execution.Execution;
-import com.demir.testhub.execution.RequestExecutor;
+import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.execution.RequestSpec;
 import com.demir.testhub.execution.SecretMasker;
 import com.demir.testhub.expression.Expression;
@@ -40,7 +38,8 @@ import java.util.Set;
  *
  * 1. {{...}} yerlerini doldur (kapsamlar: VariableRef; doldurma: TemplateResolver). Tanımsız değişken varsa
  *    istek gönderilmez, test başarısız.
- * 2. İsteği gönder (RequestExecutor: SSRF, kimlik bilgisi, süre/boyut sınırları).
+ * 2. İsteği gönder (RequestExecutor: SSRF, kimlik bilgisi, süre/boyut sınırları). Testte açıksa geçici hatada
+ *    yeniden dener (RequestAttempts, RetryPolicy). Veriyi değiştiren istek yanıtsız kalırsa sonuç BELİRSİZ'dir.
  * 3. Yanıttan değişkenleri çek (türleriyle). Çekilenler bağlama eklenir ve sonuçla birlikte döner; senaryo
  *    sonraki adımlara aktarır.
  * 4. Doğrulamaları uygula (beklenen değerde {{degisken}} kullanılabilir, çekilenler dahil). Beklenen değer bir
@@ -58,11 +57,11 @@ public class TestRunner {
     // Ekrana dönen gerçek değerlerin üst sınırı; büyük gövdenin tamamı zaten "exchange" içinde.
     private static final int MAX_ACTUAL_LENGTH = 1000;
 
-    private final RequestExecutor requestExecutor;
+    private final RequestAttempts requestAttempts;
     private final RegressionService regressionService;
 
-    public TestRunner(RequestExecutor requestExecutor, RegressionService regressionService) {
-        this.requestExecutor = requestExecutor;
+    TestRunner(RequestAttempts requestAttempts, RegressionService regressionService) {
+        this.requestAttempts = requestAttempts;
         this.regressionService = regressionService;
     }
 
@@ -80,8 +79,8 @@ public class TestRunner {
 
     /** Senaryo dışında (tek test, takım): adım anahtarı yok. */
     public Outcome run(TestCaseResponse testCase, Environment environment, VariableContext context,
-                       boolean regressionCheck) {
-        return run(testCase, environment, context, regressionCheck, null);
+                       boolean regressionCheck, RunLimiter.RunDeadline deadline) {
+        return run(testCase, environment, context, regressionCheck, null, deadline);
     }
 
     /**
@@ -94,9 +93,10 @@ public class TestRunner {
      * @param stepKey         senaryo adımının anahtarı; null değilse çıktılar (outputs) bağlama
      *                        {{steps.stepKey.ad}} olarak DOĞRULAMALARDAN ÖNCE yazılır: adımın kendi doğrulamaları
      *                        da {{steps.stepKey.httpStatus}} gibi kendi çıktısını kullanabilsin.
+     * @param deadline        çalıştırmanın süre sınırı: tekrar denemeden önceki bekleme buna sığmalı
      */
     public Outcome run(TestCaseResponse testCase, Environment environment, VariableContext context,
-                       boolean regressionCheck, String stepKey) {
+                       boolean regressionCheck, String stepKey, RunLimiter.RunDeadline deadline) {
         Instant startedAt = Instant.now();
         // {{env.x}} ve {{secret.x}} bu testin gittiği ortamdan okunur.
         TemplateResolver.Lookup lookup = ref -> context.lookup(ref, environment.getId());
@@ -116,16 +116,17 @@ public class TestRunner {
                 TemplateResolver.resolveBody(testCase.body(), lookup, missing));
         if (!missing.isEmpty()) {
             return failed(testCase, environment, startedAt, "Tanımsız değişken: " + String.join(", ", missing),
-                    regressionCheck);
+                    false, null, regressionCheck);
         }
 
-        // 2. Gönder
-        Execution execution;
-        try {
-            execution = requestExecutor.execute(environment, spec, context.secretValues());
-        } catch (BadRequestException | UpstreamException e) {
-            return failed(testCase, environment, startedAt, e.getMessage(), regressionCheck);
+        // 2. Gönder (gerekirse tekrar dene)
+        RequestAttempts.Sent sent = requestAttempts.send(environment, spec, context.secretValues(),
+                testCase.retryAttempts(), deadline);
+        if (sent.execution() == null) {
+            return failed(testCase, environment, startedAt, sent.error(), sent.ambiguous(), sent.attempts(),
+                    regressionCheck);
         }
+        Execution execution = sent.execution();
         ResponseInspector inspector = new ResponseInspector(execution);
 
         // 3. Değişken çekme. Doğrulamalardan önce: çekilen bir token (ör. accessToken) maskeleyiciye
@@ -184,8 +185,8 @@ public class TestRunner {
                 regression == null ? "" : ", regresyon " + regression.status());
 
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
-                environment.getName(), startedAt, passed, null, exchange, assertionResults, extractionResults,
-                regression, null);
+                environment.getName(), startedAt, passed, false, null, exchange, assertionResults, extractionResults,
+                regression, sent.attempts(), null);
         return new Outcome(response, outputs);
     }
 
@@ -239,11 +240,13 @@ public class TestRunner {
     }
 
     private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt, String error,
-                           boolean regressionCheck) {
-        log.info("Test çalıştırılamadı: '{}' ortam={} -> {}", testCase.name(), environment.getName(), error);
+                           boolean ambiguous, List<TestRunResponse.Attempt> attempts, boolean regressionCheck) {
+        log.info("Test {}: '{}' ortam={} -> {}", ambiguous ? "sonucu BELİRSİZ" : "çalıştırılamadı", testCase.name(),
+                environment.getName(), error);
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
-                environment.getName(), startedAt, false, error, null, List.of(), List.of(),
-                regressionCheck ? regressionService.check(testCase, environment, null, false, startedAt) : null, null);
+                environment.getName(), startedAt, false, ambiguous, error, null, List.of(), List.of(),
+                regressionCheck ? regressionService.check(testCase, environment, null, false, startedAt) : null,
+                attempts, null);
         return new Outcome(response, Map.of());
     }
 

@@ -90,6 +90,10 @@ public class TestCase {
     @Column(nullable = false)
     private List<String> regressionIgnorePaths;
 
+    // Tekrar deneme (V21): geçici hatada istek en fazla bu kadar kez yeniden gönderilir. Yalnızca GET/HEAD/OPTIONS.
+    @Column(nullable = false)
+    private int retryAttempts;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -215,6 +219,14 @@ public class TestCase {
 
     public void setRegressionIgnorePaths(List<String> regressionIgnorePaths) {
         this.regressionIgnorePaths = regressionIgnorePaths;
+    }
+
+    public int getRetryAttempts() {
+        return retryAttempts;
+    }
+
+    public void setRetryAttempts(int retryAttempts) {
+        this.retryAttempts = retryAttempts;
     }
 
     public Instant getCreatedAt() {

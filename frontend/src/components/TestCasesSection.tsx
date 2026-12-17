@@ -7,6 +7,7 @@ import { deleteTestCase, runTestCase, type TestCase, type TestRunResponse } from
 import KeyValueEditor from './KeyValueEditor'
 import { testInputs, toRecord } from './runVariables'
 import TestRunResult from './TestRunResult'
+import { resultBadge } from './runStatus'
 import { methodBadgeClass } from './methodBadge'
 
 type Props = {
@@ -162,11 +163,11 @@ export default function TestCasesSection({ projectId, environments, testCases, o
                           {last ? (
                             <button
                               type="button"
-                              className={`badge ${last.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}
+                              className={`badge ${resultBadge(last).className}`}
                               onClick={() => setShownResultId(testCase.id)}
                               title="Sonucu göster"
                             >
-                              {last.passed ? 'GEÇTİ' : 'KALDI'} · {last.environmentName}
+                              {resultBadge(last).label} · {last.environmentName}
                             </button>
                           ) : (
                             <span className="text-muted">—</span>
