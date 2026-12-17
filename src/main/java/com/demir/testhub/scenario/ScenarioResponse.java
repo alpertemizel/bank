@@ -35,20 +35,22 @@ public record ScenarioResponse(
 ) {
 
     /**
-     * Test alanları (testCaseId … projectName) yalnızca REQUEST adımında dolu; delayMs yalnızca DELAY'de,
-     * assignments yalnızca SET_VARIABLE'da.
+     * Test alanları (testCaseId … projectName) yalnızca test çalıştıran adımda (REQUEST, POLL) dolu; delayMs yalnızca
+     * DELAY'de, assignments yalnızca SET_VARIABLE'da, untilCondition/pollIntervalMs/pollTimeoutMs yalnızca POLL'da.
      *
      * @param position    1'den başlayan adım numarası (ekranda "1. adım" diye gösterilir)
      * @param key         adımın anahtarı (V19): sonraki adımlar bu adımın çıktılarını {{steps.key.x}} ile kullanır
      * @param type        adımın türü (V20)
+     * @param phase       ana adım (MAIN) ya da temizlik adımı (CLEANUP, V23); temizlik adımları listenin sonunda
      * @param name        verilen görünen ad; verilmediyse null (ekran testin adını / türün adını gösterir)
      * @param displayName ekranda gösterilecek ad: verilen ad, yoksa testin adı ya da "Bekle" / "Değişken ata"
      * @param condition   koşul formülü; null: her zaman çalışır
      * @param outputs     sonraki adımlara verdiği değerlerin adları ({{steps.key.ad}}): test adımında httpStatus ve
      *                    yanıttan çektikleri, atama adımında atadıkları
      */
-    public record Step(int position, String key, StepType type, String name, String displayName, String condition,
+    public record Step(int position, String key, StepType type, StepPhase phase, String name, String displayName, String condition,
                        Long testCaseId, String testCaseName, String method, String path, Long projectId,
-                       String projectName, Integer delayMs, List<Assignment> assignments, List<String> outputs) {
+                       String projectName, Integer delayMs, List<Assignment> assignments, String untilCondition,
+                       Integer pollIntervalMs, Integer pollTimeoutMs, List<String> outputs) {
     }
 }

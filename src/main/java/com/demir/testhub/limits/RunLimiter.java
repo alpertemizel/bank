@@ -86,6 +86,21 @@ public class RunLimiter {
         return new RunDeadline(Instant.now().plus(properties.maxRunDuration()), properties.maxRunDuration());
     }
 
+    /**
+     * Temizlik adımlarının süre sınırı (Faz 4c): senaryonun sınırından testhub.limits.cleanup-grace (30 sn) sonrası.
+     * Süre sınırı dolmuş olsa da temizliğe zaman kalsın (yoksa test verisi ortamda kalır); ama sınırsız değil, takılan
+     * bir temizlik çalıştırmayı sonsuza kadar uzatmasın. Veri setli senaryoda her iterasyon aynı bitiş anını kullanır:
+     * ek süre çalıştırma başına bir kez verilir, iterasyon başına değil.
+     */
+    public RunDeadline cleanupDeadline(RunDeadline main) {
+        return new RunDeadline(main.deadline().plus(properties.cleanupGrace()), main.limit());
+    }
+
+    /** Temizliğe verilen ek süre; mesajlarda geçer. */
+    public Duration cleanupGrace() {
+        return properties.cleanupGrace();
+    }
+
     /** Alınan bir yer. close() ile (try-with-resources'ta kendiliğinden) bırakılır; ikinci close() bir şey yapmaz. */
     public final class Permit implements AutoCloseable {
 
@@ -131,13 +146,19 @@ public class RunLimiter {
                     + remaining + " " + unit + " çalıştırılmadı.";
         }
 
+        /** Kalan iş yokken: "Süre sınırı (10 dk) 2 sn beklemeye yetmiyor." */
+        public String waitStopReason(Duration wait) {
+            return "Süre sınırı (" + describe(limit) + ") " + describe(wait) + " beklemeye yetmiyor.";
+        }
+
         /** Ör. "Süre sınırı (10 dk) aşıldı; kalan 3 test çalıştırılmadı." */
         public String stopReason(int remaining, String unit) {
             return "Süre sınırı (" + describe(limit) + ") aşıldı; kalan " + remaining + " " + unit
                     + " çalıştırılmadı.";
         }
 
-        static String describe(Duration duration) {
+        /** Süreyi okunur yazar: "10 dk", "30 sn", "500 ms". */
+        public static String describe(Duration duration) {
             if (duration.toSeconds() >= 60 && duration.toSecondsPart() == 0) {
                 return duration.toMinutes() + " dk";
             }

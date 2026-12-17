@@ -19,12 +19,15 @@ import java.time.Duration;
  *                                    çalıştırılmaz. Varsayılan 10 dk.
  * @param maxRequestSize              TestHub'a gelen bir HTTP isteğinin gövdesi en fazla bu kadar olabilir
  *                                    (JSON ve dosya yükleme). Varsayılan 6MB.
+ * @param cleanupGrace                Süre sınırı dolduktan sonra senaryonun temizlik adımlarına verilen ek süre
+ *                                    (Faz 4c). Varsayılan 30 sn.
  */
 @ConfigurationProperties("testhub.limits")
 public record LimitProperties(int maxConcurrentRuns,
                               int maxConcurrentRunsPerProject,
                               Duration maxRunDuration,
-                              DataSize maxRequestSize) {
+                              DataSize maxRequestSize,
+                              Duration cleanupGrace) {
 
     // YAML'da olmayan int ayarlar 0, nesneler null gelir; ikisini de varsayılana çeviriyoruz.
     public LimitProperties {
@@ -32,5 +35,6 @@ public record LimitProperties(int maxConcurrentRuns,
         maxConcurrentRunsPerProject = maxConcurrentRunsPerProject <= 0 ? 3 : maxConcurrentRunsPerProject;
         maxRunDuration = maxRunDuration == null ? Duration.ofMinutes(10) : maxRunDuration;
         maxRequestSize = maxRequestSize == null ? DataSize.ofMegabytes(6) : maxRequestSize;
+        cleanupGrace = cleanupGrace == null || cleanupGrace.isNegative() ? Duration.ofSeconds(30) : cleanupGrace;
     }
 }

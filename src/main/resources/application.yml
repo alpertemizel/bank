@@ -62,6 +62,7 @@ testhub:
     max-concurrent-runs-per-project: 3  # tek projede aynı anda; doluysa 429 "biraz sonra tekrar deneyin"
     max-run-duration: 10m               # senaryo/takım toplam süresi; aşılınca kalan testler çalışmaz
     max-request-size: 6MB               # TestHub'a gelen istek gövdesi (multipart max-request-size ile aynı)
+    cleanup-grace: 30s                  # süre sınırı dolunca senaryonun temizlik adımlarına verilen ek süre
   # Çalıştırma geçmişinin saklanması (bkz. HistoryProperties, RunHistoryCleanup).
   # Denetim kaydı bu kurala tabi değil; o hiç silinmez.
   history:

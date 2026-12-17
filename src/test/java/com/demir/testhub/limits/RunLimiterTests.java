@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RunLimiterTests {
 
     // Platformda en fazla 3, projede en fazla 2 çalıştırma.
-    private final RunLimiter limiter = new RunLimiter(new LimitProperties(3, 2, Duration.ofMinutes(1), null));
+    private final RunLimiter limiter = new RunLimiter(new LimitProperties(3, 2, Duration.ofMinutes(1), null, null));
 
     @Test
     void projectLimitIsEnforcedAndOtherProjectsAreUnaffected() {

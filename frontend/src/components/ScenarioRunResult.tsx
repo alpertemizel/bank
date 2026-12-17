@@ -2,8 +2,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Eraser,
   GitBranch,
   MinusCircle,
+  RefreshCw,
   Timer,
   TriangleAlert,
   Variable,
@@ -15,6 +17,7 @@ import {
   runCounts,
   type AssignedVariable,
   type IterationResult,
+  type PollSummary,
   type ScenarioRunResponse,
   type ScenarioStepResult,
   type StepStatus,
@@ -58,8 +61,9 @@ type Props = { result: ScenarioRunResponse; fallbackProjectId?: number }
 
 export default function ScenarioRunResult({ result, fallbackProjectId }: Props) {
   const counts = runCounts(result)
+  // Yalnızca ana adımlar: belirsiz bir temizlik adımı senaryonun sonucunu değiştirmez, temizlik uyarısında görünür.
   const ambiguousSteps = [...result.steps, ...(result.iterations ?? []).flatMap((it) => it.steps)].filter(
-    (s) => s.status === 'AMBIGUOUS',
+    (s) => s.status === 'AMBIGUOUS' && s.phase !== 'CLEANUP',
   ).length
   return (
     <div className="mt-6 border-t border-subtle pt-5">
@@ -86,6 +90,14 @@ export default function ScenarioRunResult({ result, fallbackProjectId }: Props) 
         // Sınır yüzünden durduğunu açıkça söyle: yoksa "neden 3 testten 1'i çalıştı?" sorusu cevapsız kalır.
         <div role="alert" className="alert alert-subtle-warning mb-4">
           {result.stopReason}
+        </div>
+      )}
+
+      {result.cleanupWarning && (
+        // Senaryo geçmiş olsa da ortamda test verisi kalmış olabilir; kullanıcı elle temizlemek isteyebilir.
+        <div role="alert" className="alert alert-subtle-warning mb-4 flex items-start gap-2">
+          <Eraser size={16} className="mt-0.5 shrink-0" aria-hidden />
+          <span>{result.cleanupWarning}</span>
         </div>
       )}
 
@@ -132,6 +144,11 @@ function IterationTable({ result, iterations, fallbackProjectId }: {
                 <span className="min-w-0 truncate font-mono text-sm" title={dataSummary(iteration.data)}>
                   {dataSummary(iteration.data)}
                 </span>
+                {iteration.cleanupWarning && (
+                  <span className="shrink-0 text-warning" title={iteration.cleanupWarning}>
+                    <Eraser size={14} aria-label="Temizlik tamamlanamadı" />
+                  </span>
+                )}
                 <span className="ms-auto shrink-0 text-sm text-muted tabular-nums">
                   {iteration.status === 'SKIPPED'
                     ? 'Çalışmadı'
@@ -148,6 +165,9 @@ function IterationTable({ result, iterations, fallbackProjectId }: {
                       Bu iterasyonun istek ve yanıt içerikleri saklanmadı (yalnızca ilk 20 ve kalan 20 iterasyonunki
                       saklanır); durum, süre ve doğrulama sonuçları aşağıda.
                     </p>
+                  )}
+                  {iteration.cleanupWarning && (
+                    <p className="mb-2 text-sm text-warning">{iteration.cleanupWarning}</p>
                   )}
                   <StepList steps={iteration.steps} fallbackProjectId={fallbackProjectId} />
                 </div>
@@ -169,79 +189,144 @@ function dataSummary(data: Record<string, string>): string {
 
 // Adım listesi: veri setsiz çalıştırmada doğrudan, veri setlide her iterasyonun içinde.
 // Satırda: durum, anahtar, ad, (test adımında) HTTP durumu ve süre, (varsa) durumun açıklaması ("Koşul
-// sağlanmadı…", "2000 ms beklendi.") ve koşul. Açılınca test adımında ayrıntılı sonuç, atama adımında atananlar.
+// sağlanmadı…", "2000 ms beklendi.") ve koşul. Açılınca test adımında ayrıntılı sonuç, atama adımında atananlar,
+// sorgula adımında sorguların listesi ve son sorgunun ayrıntılı sonucu.
 function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; fallbackProjectId?: number }) {
   // Başta ilk kalan adım açık gelsin: kullanıcı en çok onu merak eder.
   const firstFailed = steps.find((s) => needsAttention(s.status))?.position ?? null
   const [openPosition, setOpenPosition] = useState<number | null>(firstFailed)
 
+  // Temizlik adımları (Faz 4c) ayrı bir başlığın altında; eski kayıtlarda phase yok, hepsi ana adım.
+  const main = steps.filter((s) => s.phase !== 'CLEANUP')
+  const cleanup = steps.filter((s) => s.phase === 'CLEANUP')
+
+  function renderStep(step: ScenarioStepResult) {
+    const open = openPosition === step.position
+    const hasDetail = step.result !== null || (step.variables?.length ?? 0) > 0 || !!step.poll
+    return (
+      <li key={step.position} className="rounded-md border border-subtle">
+        <button
+          type="button"
+          className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-start disabled:cursor-default"
+          onClick={() => setOpenPosition(open ? null : step.position)}
+          // Atlanan ya da bekleme adımında açılacak bir şey yok.
+          disabled={!hasDetail}
+          aria-expanded={hasDetail ? open : undefined}
+        >
+          <StatusIcon status={step.status} />
+          <span className="w-6 text-sm text-muted">{step.position}.</span>
+          {/* Adım anahtarı ({{steps.anahtar.x}}); Faz 2 öncesi geçmiş kayıtlarında yok. */}
+          {step.key && <code className="text-sm text-muted">{step.key}</code>}
+          <StepTypeIcon type={step.type} />
+          <StepProject name={step.projectName ?? undefined} />
+          {/* name: Faz 3b'den önceki kayıtlarda yok; o kayıtlarda her adım bir testti. */}
+          <span className={step.status === 'SKIPPED' ? 'text-muted' : 'font-semibold'}>
+            {step.name ?? step.testCaseName}
+          </span>
+          <span className="text-sm text-muted">{statusLabels[step.status]}</span>
+          {step.result?.exchange && (
+            <span className="text-sm text-muted">
+              HTTP {step.result.exchange.status} · {step.result.exchange.durationMs} ms
+            </span>
+          )}
+          {step.message && (
+            <span className={`text-sm ${messageColor(step.status)}`}>{step.message}</span>
+          )}
+          {hasDetail && (
+            <span className="ms-auto text-muted">{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+          )}
+          {step.condition && (
+            // basis-full: koşul kendi satırında, satırın tüm genişliğinde.
+            <span className="ms-9 basis-full font-mono text-xs text-muted">
+              <GitBranch size={12} className="me-1 inline" aria-label="Koşul" />
+              {step.condition}
+            </span>
+          )}
+        </button>
+        {open && step.variables && step.variables.length > 0 && (
+          <div className="px-3 pb-3">
+            <AssignedVariables variables={step.variables} />
+          </div>
+        )}
+        {open && step.poll && (
+          <div className="px-3 pb-3">
+            <PollAttempts poll={step.poll} />
+          </div>
+        )}
+        {open && step.result && (
+          <div className="px-3 pb-3">
+            {step.poll && (
+              // Koşul sağlanmadıysa son yanıtın doğrulamaları geçmiş olabilir (HTTP 200) ama adım yine kalır;
+              // aşağıdaki GEÇTİ rozeti çelişki gibi görünmesin.
+              <div className="mb-1 text-sm">
+                <span className="font-semibold">Son sorgunun sonucu</span>
+                {!step.poll.satisfied && (
+                  <span className="text-muted"> · doğrulamaları geçse de koşul sağlanmadığı için adım kaldı</span>
+                )}
+              </div>
+            )}
+            <TestRunResult result={step.result} projectId={step.result.projectId ?? fallbackProjectId} />
+          </div>
+        )}
+      </li>
+    )
+  }
+
   return (
-    <ol className="flex list-none flex-col gap-2 ps-0">
-      {steps.map((step) => {
-        const open = openPosition === step.position
-        const hasDetail = step.result !== null || (step.variables?.length ?? 0) > 0
-        return (
-          <li key={step.position} className="rounded-md border border-subtle">
-            <button
-              type="button"
-              className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-start disabled:cursor-default"
-              onClick={() => setOpenPosition(open ? null : step.position)}
-              // Atlanan ya da bekleme adımında açılacak bir şey yok.
-              disabled={!hasDetail}
-              aria-expanded={hasDetail ? open : undefined}
-            >
-              <StatusIcon status={step.status} />
-              <span className="w-6 text-sm text-muted">{step.position}.</span>
-              {/* Adım anahtarı ({{steps.anahtar.x}}); Faz 2 öncesi geçmiş kayıtlarında yok. */}
-              {step.key && <code className="text-sm text-muted">{step.key}</code>}
-              <StepTypeIcon type={step.type} />
-              <StepProject name={step.projectName ?? undefined} />
-              {/* name: Faz 3b'den önceki kayıtlarda yok; o kayıtlarda her adım bir testti. */}
-              <span className={step.status === 'SKIPPED' ? 'text-muted' : 'font-semibold'}>
-                {step.name ?? step.testCaseName}
-              </span>
-              <span className="text-sm text-muted">{statusLabels[step.status]}</span>
-              {step.result?.exchange && (
-                <span className="text-sm text-muted">
-                  HTTP {step.result.exchange.status} · {step.result.exchange.durationMs} ms
-                </span>
-              )}
-              {step.message && (
-                <span className={`text-sm ${messageColor(step.status)}`}>{step.message}</span>
-              )}
-              {hasDetail && (
-                <span className="ms-auto text-muted">{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
-              )}
-              {step.condition && (
-                // basis-full: koşul kendi satırında, satırın tüm genişliğinde.
-                <span className="ms-9 basis-full font-mono text-xs text-muted">
-                  <GitBranch size={12} className="me-1 inline" aria-label="Koşul" />
-                  {step.condition}
-                </span>
-              )}
-            </button>
-            {open && step.variables && step.variables.length > 0 && (
-              <div className="px-3 pb-3">
-                <AssignedVariables variables={step.variables} />
-              </div>
-            )}
-            {open && step.result && (
-              <div className="px-3 pb-3">
-                <TestRunResult result={step.result} projectId={step.result.projectId ?? fallbackProjectId} />
-              </div>
-            )}
-          </li>
-        )
-      })}
-    </ol>
+    <>
+      <ol className="flex list-none flex-col gap-2 ps-0">{main.map(renderStep)}</ol>
+      {cleanup.length > 0 && (
+        <>
+          <div className="mt-4 mb-2 flex flex-wrap items-center gap-x-2 text-sm">
+            <Eraser size={14} className="text-muted" aria-hidden />
+            <span className="font-semibold">Temizlik</span>
+            <span className="text-muted">· ana adımlar nasıl biterse bitsin çalışır; sonucu senaryonun sonucunu değiştirmez</span>
+          </div>
+          <ol className="flex list-none flex-col gap-2 ps-0">{cleanup.map(renderStep)}</ol>
+        </>
+      )}
+    </>
   )
 }
 
-// Test adımında simge yok (proje ve ad yeterli); bekleme ve atama adımları simgesiyle ayırt edilir.
+// Test adımında simge yok (proje ve ad yeterli); bekleme, atama ve sorgula adımları simgesiyle ayırt edilir.
 function StepTypeIcon({ type }: { type?: StepType | null }) {
   if (type === 'DELAY') return <Timer size={14} className="text-muted" aria-label="Bekleme adımı" />
+  if (type === 'POLL') return <RefreshCw size={14} className="text-muted" aria-label="Sorgula adımı" />
   if (type === 'SET_VARIABLE') return <Variable size={14} className="text-muted" aria-label="Değişken atama adımı" />
   return null
+}
+
+// Sorgula adımının sorguları: her satırda yanıtın durum kodu ve koşulun değerleri yazılmış hali. Yalnızca son 20
+// sorgu saklanır; daha fazlası olduysa kaçının gösterilmediği yazılır.
+function PollAttempts({ poll }: { poll: PollSummary }) {
+  const hidden = poll.count - poll.attempts.length
+  return (
+    <>
+      <div className="mb-1 text-sm">
+        <span className="font-semibold">Sorgular</span>
+        <span className="text-muted"> · bitiş koşulu </span>
+        <code className="text-sm">{poll.until}</code>
+      </div>
+      {hidden > 0 && <p className="mb-1 text-xs text-muted">İlk {hidden} sorgu gösterilmiyor.</p>}
+      <ol className="mb-0 flex list-none flex-col gap-0.5 ps-0 text-sm">
+        {poll.attempts.map((a) => (
+          <li key={a.number} className="flex flex-wrap items-center gap-x-2">
+            {a.holds ? (
+              <CheckCircle2 size={14} className="text-success" aria-label="Koşul sağlandı" />
+            ) : (
+              <MinusCircle size={14} className="text-muted" aria-label="Koşul henüz sağlanmadı" />
+            )}
+            <span className="w-16 text-muted">{a.number}. sorgu</span>
+            <span className="w-20 text-muted">{a.httpStatus === null ? 'yanıt yok' : `HTTP ${a.httpStatus}`}</span>
+            {a.values !== null && <code className="text-sm">{a.values}</code>}
+            {a.error && <span className="text-xs text-muted">({a.error})</span>}
+            <span className="ms-auto text-xs text-muted">{a.durationMs} ms</span>
+          </li>
+        ))}
+      </ol>
+    </>
+  )
 }
 
 // "Değişken ata" adımının atadıkları: ad = formül → değerleri yazılmış hali = sonuç (ya da hata).

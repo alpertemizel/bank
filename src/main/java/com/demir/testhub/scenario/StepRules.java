@@ -3,6 +3,8 @@ package com.demir.testhub.scenario;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.expression.Expression;
 import com.demir.testhub.expression.ExpressionException;
+import com.demir.testhub.outbound.RetryPolicy;
+import com.demir.testhub.scenario.ScenarioService.RunStep;
 import com.demir.testhub.testcase.Variables;
 import com.demir.testhub.testrun.TestRunner;
 import com.demir.testhub.variable.Placeholders;
@@ -14,22 +16,34 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Adım türlerinin kayıt kuralları (V20). Her tür yalnızca kendi alanlarını kullanır; diğerleri yok sayılır
+ * Adım türlerinin kayıt kuralları (V20, V22). Her tür yalnızca kendi alanlarını kullanır; diğerleri yok sayılır
  * (ekranda tür değiştirilince eski alanlar gönderilse de sorun çıkmasın):
  *
  *   REQUEST       test zorunlu
  *   DELAY         bekleme süresi 1 ms – 60 sn
  *   SET_VARIABLE  1–20 atama; her birinin adı değişken adı kuralına uyar, adımda tekildir; formülü geçerli
+ *   POLL          test zorunlu (yöntemi GET/HEAD/OPTIONS, bkz. checkPollTests); bitme koşulu geçerli bir formül;
+ *                 aralık 1–60 sn; en uzun süre aralıktan kısa değil, en fazla 5 dk
  *
- * Koşul her türde isteğe bağlı; boşsa adım her zaman çalışır.
+ * Koşul her türde isteğe bağlı; boşsa adım her zaman çalışır. Her tür temizlik adımı da olabilir (bkz. checkPhases).
  *
- * Koşul ve atama formüllerinde {{env.x}} / {{secret.x}} kullanılamaz: bu adımların bir ortamı yok (bekleme ve
- * atama hiçbir servise gitmez; test adımının koşulu ise istek gönderilmeden önce, senaryo düzeyinde hesaplanır).
+ * Koşul, sorgulama koşulu ve atama formüllerinde {{env.x}} / {{secret.x}} kullanılamaz: bu formüller senaryo
+ * düzeyinde, bir ortama bağlı olmadan hesaplanır (bekleme ve atama hiçbir servise gitmez; test adımının koşulu
+ * istek gönderilmeden önce, sorgulama koşulu yanıt geldikten sonra hesaplanır).
  */
 final class StepRules {
 
-    /** "Bekle" adımının en uzun süresi: 60 sn. Daha uzun beklemeler için Faz 4'te "Poll Until" gelecek. */
+    /** "Bekle" adımının en uzun süresi: 60 sn. Daha uzun ya da süresi belirsiz beklemeler için "Sorgula" adımı. */
     static final int MAX_DELAY_MS = 60_000;
+
+    /**
+     * Sorgula adımının sınırları. Aralık en az 1 sn: hedef DEV/TEST sistemini saniyede birden fazla sorguyla
+     * yormamak için. En uzun süre 5 dk: daha uzun süren bir işlem senaryoyla değil, ayrı bir zamanlanmış
+     * çalıştırmayla izlenmeli (senaryonun tamamının süre sınırı da 10 dk).
+     */
+    static final int MIN_POLL_INTERVAL_MS = 1_000;
+    static final int MAX_POLL_INTERVAL_MS = 60_000;
+    static final int MAX_POLL_TIMEOUT_MS = 300_000;
 
     /** Atanan değişkenin adının en uzun hali (adım anahtarıyla aynı). */
     static final int MAX_NAME_LENGTH = 64;
@@ -58,7 +72,8 @@ final class StepRules {
                 if (request.testCaseId() == null) {
                     throw new BadRequestException(where + ": test seçilmeli");
                 }
-                yield new ScenarioStep(request.testCaseId(), key, StepType.REQUEST, name, condition, null, null);
+                yield new ScenarioStep(request.testCaseId(), key, StepType.REQUEST, request.phase(), name, condition, null, null,
+                        null, null, null);
             }
             case DELAY -> {
                 Integer delayMs = request.delayMs();
@@ -66,11 +81,78 @@ final class StepRules {
                     throw new BadRequestException(where + ": bekleme süresi 1 ile " + MAX_DELAY_MS
                             + " ms (60 sn) arasında olmalı");
                 }
-                yield new ScenarioStep(null, key, StepType.DELAY, name, condition, delayMs, null);
+                yield new ScenarioStep(null, key, StepType.DELAY, request.phase(), name, condition, delayMs, null, null, null, null);
             }
-            case SET_VARIABLE -> new ScenarioStep(null, key, StepType.SET_VARIABLE, name, condition, null,
-                    assignments(request.assignments(), where));
+            case SET_VARIABLE -> new ScenarioStep(null, key, StepType.SET_VARIABLE, request.phase(), name, condition, null,
+                    assignments(request.assignments(), where), null, null, null);
+            case POLL -> poll(request, key, name, condition, where);
         };
+    }
+
+    private static ScenarioStep poll(ScenarioRequest.StepRequest request, String key, String name, String condition,
+                                     String where) {
+        if (request.testCaseId() == null) {
+            throw new BadRequestException(where + ": test seçilmeli");
+        }
+        String until = blankToNull(request.untilCondition());
+        if (until == null) {
+            throw new BadRequestException(where + ": sorgulamanın bitme koşulu yazılmalı, ör. {{steps." + key
+                    + ".status}} == 'COMPLETED'");
+        }
+        checkFormula(until, where + ", sorgulama koşulu");
+        Integer interval = request.pollIntervalMs();
+        if (interval == null || interval < MIN_POLL_INTERVAL_MS || interval > MAX_POLL_INTERVAL_MS) {
+            throw new BadRequestException(where + ": sorgulama aralığı 1 ile 60 sn arasında olmalı");
+        }
+        Integer timeout = request.pollTimeoutMs();
+        if (timeout == null || timeout < interval || timeout > MAX_POLL_TIMEOUT_MS) {
+            throw new BadRequestException(where + ": en uzun sorgulama süresi aralıktan (" + interval
+                    + " ms) kısa olamaz ve en fazla 5 dk (" + MAX_POLL_TIMEOUT_MS + " ms) olabilir");
+        }
+        return new ScenarioStep(request.testCaseId(), key, StepType.POLL, request.phase(), name, condition, null, null, until,
+                interval, timeout);
+    }
+
+    /**
+     * Bölümlerin sırası: önce ana adımlar, sonra temizlik adımları (V23). Senaryo da bu sırayla çalıştırır; araya
+     * karışmış bir liste kaydedilseydi ekranda göründüğünden farklı bir sırayla çalışırdı. Ayrıca en az bir ANA test
+     * adımı olmalı: bekleme ve atama adımları tek başına bir şey test etmez, temizlik de senaryonun asıl işi değil.
+     */
+    static void checkPhases(List<ScenarioRequest.StepRequest> steps) {
+        boolean cleanupSeen = false;
+        for (int i = 0; i < steps.size(); i++) {
+            if (steps.get(i).phase() == StepPhase.CLEANUP) {
+                cleanupSeen = true;
+            } else if (cleanupSeen) {
+                throw new BadRequestException((i + 1) + ". adım ana bir adım ama temizlik adımlarından sonra geliyor. "
+                        + "Temizlik adımları senaryonun en sonunda olmalı.");
+            }
+        }
+        if (steps.stream().noneMatch(s -> s.phase() == StepPhase.MAIN && s.type().runsTest())) {
+            throw new BadRequestException("Senaryoda en az bir test (istek) adımı olmalı"
+                    + (cleanupSeen ? " (temizlik adımları sayılmaz)" : ""));
+        }
+    }
+
+    /**
+     * Sorgula adımlarının testleri veriyi değiştirmeyen (GET/HEAD/OPTIONS) istekler mi? Sorgu tekrar tekrar
+     * gönderilir; POST olsaydı her sorguda yeni bir ödeme oluşurdu. Kaydederken ve çalıştırmadan önce denetlenir
+     * (test sonradan değiştirilmiş olabilir; TestCaseService bunu da engeller ama burada da bakılır).
+     */
+    static void checkPollTests(List<RunStep> steps) {
+        List<String> problems = new ArrayList<>();
+        for (int i = 0; i < steps.size(); i++) {
+            RunStep step = steps.get(i);
+            if (step.type() == StepType.POLL && !RetryPolicy.isSafe(step.testCase().method())) {
+                problems.add((i + 1) + ". adım ('" + step.displayName() + "'): testi " + step.testCase().method()
+                        + " isteği gönderiyor.");
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new BadRequestException(String.join(" ", problems) + " Sorgula adımı yalnızca GET, HEAD ve OPTIONS "
+                    + "testleriyle kullanılabilir: istek tekrar tekrar gönderilir, veriyi değiştiren bir istek her "
+                    + "seferinde işlemi yeniden yapardı.");
+        }
     }
 
     private static List<Assignment> assignments(List<Assignment> requested, String where) {
@@ -120,10 +202,15 @@ final class StepRules {
         return Placeholders.refsIn(step.condition());
     }
 
+    /** Sorgula adımının bitme koşulundaki başvurular; diğer türlerde boş. */
+    static List<VariableRef> untilRefs(ScenarioStep step) {
+        return Placeholders.refsIn(step.untilCondition());
+    }
+
     /** Anahtar boş bırakılınca öneri üretilecek ad: verilen ad, yoksa testin adı / türün adı. */
     static String keySource(ScenarioRequest.StepRequest request, String testName) {
         String name = blankToNull(request.name());
-        if (request.type() == StepType.REQUEST) {
+        if (request.type().runsTest()) {
             // Test seçilmemişse ad yok; adım zaten normalize()'da 400 ile reddedilecek.
             return testName != null ? testName : "step";
         }
@@ -136,6 +223,7 @@ final class StepRules {
             case REQUEST -> "İstek";
             case DELAY -> "Bekle";
             case SET_VARIABLE -> "Değişken ata";
+            case POLL -> "Sorgula";
         };
     }
 

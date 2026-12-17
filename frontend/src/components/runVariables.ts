@@ -168,11 +168,13 @@ export function stepRefsIn(testCases: VariableSource[]): string[] {
 // ---- Senaryo adımları ----
 // Backend'deki ScenarioService.RunStep ve checkStepRefs kurallarının aynısı; form kaydedilmeden hesaplanır.
 
-// Formdaki bir adımın değişken açısından görünümü. testCase yalnızca test adımında (seçili test bulunduysa).
+// Formdaki bir adımın değişken açısından görünümü. testCase yalnızca test çalıştıran adımda (seçili test
+// bulunduysa); untilCondition yalnızca sorgula adımında anlamlı.
 export type FlowStep = {
   key: string
-  type: 'REQUEST' | 'DELAY' | 'SET_VARIABLE'
+  type: 'REQUEST' | 'DELAY' | 'SET_VARIABLE' | 'POLL'
   condition: string
+  untilCondition: string
   testCase: VariableSource | null
   assignments: { name: string; formula: string }[]
 }
@@ -182,7 +184,7 @@ export const HTTP_STATUS = 'httpStatus'
 
 // Adımın sonraki adımlara verdiği değerlerin adları ({{steps.anahtar.ad}} içindeki "ad").
 export function stepOutputs(step: FlowStep): string[] {
-  if (step.type === 'REQUEST') {
+  if (step.type === 'REQUEST' || step.type === 'POLL') {
     return [...new Set([HTTP_STATUS, ...(step.testCase?.extractions.map((e) => e.variable) ?? [])])]
   }
   if (step.type === 'SET_VARIABLE') {
@@ -192,15 +194,19 @@ export function stepOutputs(step: FlowStep): string[] {
 }
 
 // Adımda sırayla kullanılan başvurular ve ardından bilinir hale gelen düz adlar (backend InputVariables.Segment).
-// selfAllowed: yalnızca doğrulamalar adımın kendi çıktısını kullanabilir (yanıt geldikten sonra hesaplanırlar).
+// selfAllowed: yalnızca doğrulamalar ve sorgulamanın bitme koşulu adımın kendi çıktısını kullanabilir (yanıt
+// geldikten sonra hesaplanırlar).
 type Segment = { refs: VariableRef[]; produces: string[]; selfAllowed: boolean }
 
 function segmentsOf(step: FlowStep): Segment[] {
   const segments: Segment[] = [{ refs: refsIn(step.condition), produces: [], selfAllowed: false }]
-  if (step.type === 'REQUEST' && step.testCase) {
+  if ((step.type === 'REQUEST' || step.type === 'POLL') && step.testCase) {
     const extracted = step.testCase.extractions.map((e) => e.variable)
     segments.push({ refs: requestRefs(step.testCase), produces: extracted, selfAllowed: false })
     segments.push({ refs: assertionRefs(step.testCase), produces: [], selfAllowed: true })
+  }
+  if (step.type === 'POLL') {
+    segments.push({ refs: refsIn(step.untilCondition), produces: [], selfAllowed: true })
   }
   if (step.type === 'SET_VARIABLE') {
     for (const a of step.assignments) {
@@ -232,7 +238,7 @@ export function scenarioDataColumns(steps: FlowStep[]): string[] {
 // Adımların başvuru sorunları, adım başına (backend ScenarioService.checkStepRefs ve StepRules ile aynı kural):
 // - {{steps.anahtar.x}}: anahtar senaryoda olmalı, adımdan ÖNCE çalışmalı (doğrulamalarda adımın kendisi de olur)
 //   ve o adımın x diye bir çıktısı olmalı.
-// - Koşulda ve atamada {{env.x}} / {{secret.x}} kullanılamaz (ortamları yok).
+// - Koşulda, sorgulama koşulunda ve atamada {{env.x}} / {{secret.x}} kullanılamaz (ortamları yok).
 // Dönen dizinin i. elemanı i. adımın sorunları.
 export function stepRefProblems(steps: FlowStep[]): string[][] {
   const indexByKey = new Map(steps.map((s, i) => [s.key, i]))
@@ -260,9 +266,10 @@ export function stepRefProblems(steps: FlowStep[]): string[][] {
     const formulaRefs = [
       ...refsIn(step.condition),
       ...(step.type === 'SET_VARIABLE' ? step.assignments.flatMap((a) => refsIn(a.formula)) : []),
+      ...(step.type === 'POLL' ? refsIn(step.untilCondition) : []),
     ]
     for (const ref of formulaRefs.filter((r) => r.kind === 'env' || r.kind === 'secret')) {
-      problems.push(`{{${ref.raw}}}: ortam değişkenleri koşulda ve atamada kullanılamaz`)
+      problems.push(`{{${ref.raw}}}: ortam değişkenleri koşulda, sorgulama koşulunda ve atamada kullanılamaz`)
     }
     return problems
   })
@@ -273,7 +280,10 @@ export function stepRefProblems(steps: FlowStep[]): string[][] {
 export function variablesBefore(steps: FlowStep[], index: number): string[] {
   const earlier = steps.slice(0, index)
   const stepVars = earlier.flatMap((s) => stepOutputs(s).map((o) => `steps.${s.key}.${o}`))
-  const plain = earlier.flatMap((s) => stepOutputs(s).filter((o) => o !== HTTP_STATUS || s.type !== 'REQUEST'))
+  // httpStatus yalnızca {{steps.x.httpStatus}} olarak var; düz {{httpStatus}} diye bir değişken yok.
+  const plain = earlier.flatMap((s) =>
+    stepOutputs(s).filter((o) => o !== HTTP_STATUS || (s.type !== 'REQUEST' && s.type !== 'POLL')),
+  )
   return [...new Set([...stepVars, ...plain])]
 }
 

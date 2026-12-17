@@ -100,9 +100,12 @@ public class Scenario {
         return Collections.unmodifiableList(steps);
     }
 
-    /** Test adımlarının testleri, sırasıyla (aynı test birden çok kez geçebilir). Bekleme/atama adımları atlanır. */
+    /**
+     * Test çalıştıran adımların (test, sorgula) testleri, sırasıyla (aynı test birden çok kez geçebilir).
+     * Bekleme/atama adımları atlanır.
+     */
     public List<Long> getTestCaseIds() {
-        return steps.stream().filter(s -> s.type() == StepType.REQUEST).map(ScenarioStep::testCaseId).toList();
+        return steps.stream().filter(s -> s.type().runsTest()).map(ScenarioStep::testCaseId).toList();
     }
 
     // Listeyi yenisiyle değiştirmek yerine içini güncelliyoruz: Hibernate'in takip ettiği liste nesnesi

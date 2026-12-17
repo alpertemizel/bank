@@ -151,6 +151,14 @@ public class TestCaseService {
         testCase.setRegressionEnabled(Boolean.TRUE.equals(request.regressionEnabled()));
         testCase.setRegressionIgnorePaths(IgnorePath.normalize(request.regressionIgnorePaths()));
         testCase.setRetryAttempts(RetryPolicy.checkRetryAttempts(method, request.retryAttempts()));
+        // Senaryoda "Sorgula" adımıyla tekrar tekrar gönderilen test, veriyi değiştiren bir yönteme çevrilemez:
+        // senaryo bir sonraki çalıştırmada her sorguda yeni bir kayıt oluştururdu. (Yeni testin id'si henüz yok.)
+        if (testCase.getId() != null && !RetryPolicy.isSafe(method)
+                && testCaseRepository.isUsedInPollStep(testCase.getId())) {
+            throw new ConflictException("Bu test bir senaryoda 'Sorgula' adımıyla tekrar tekrar gönderiliyor; "
+                    + "yöntemi GET, HEAD ya da OPTIONS olmalı. " + method + " yapmak için önce senaryodaki adımı "
+                    + "normal test adımına çevirin.");
+        }
         checkPlaceholders(testCase);
     }
 

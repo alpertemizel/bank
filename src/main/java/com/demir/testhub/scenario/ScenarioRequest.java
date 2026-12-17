@@ -53,14 +53,21 @@ public record ScenarioRequest(
      *   DELAY         {"type": "DELAY", "delayMs": 2000}
      *   SET_VARIABLE  {"type": "SET_VARIABLE", "key": "hesapla",
      *                  "assignments": [{"name": "beklenen", "formula": "{{steps.once.bakiye}} - {{data.tutar}}"}]}
-     * Her türde isteğe bağlı: "name" (görünen ad) ve "condition" (formül; true değilse adım atlanır).
+     *   POLL          {"type": "POLL", "testCaseId": 9, "key": "durum",
+     *                  "untilCondition": "{{steps.durum.status}} == 'COMPLETED'",
+     *                  "pollIntervalMs": 2000, "pollTimeoutMs": 60000}
+     * Her türde isteğe bağlı: "name" (görünen ad), "condition" (formül; true değilse adım atlanır) ve "phase".
      *
-     * @param type tür; gönderilmezse REQUEST (V20 öncesi istemciler)
+     * @param type  tür; gönderilmezse REQUEST (V20 öncesi istemciler)
+     * @param phase bölüm (V23): MAIN ana adım, CLEANUP temizlik adımı (senaryo nasıl biterse bitsin en sonda çalışır).
+     *              Gönderilmezse MAIN. Temizlik adımları listenin sonunda olmalı.
      * @param key  adımın anahtarı ({{steps.key.x}}); boşsa testin adından / adımın adından üretilir
      */
     public record StepRequest(
 
             StepType type,
+
+            StepPhase phase,
 
             Long testCaseId,
 
@@ -76,16 +83,25 @@ public record ScenarioRequest(
             Integer delayMs,
 
             @Size(max = 20, message = "Bir adımda en fazla 20 değişken atanabilir")
-            List<@NotNull(message = "Atama boş olamaz") Assignment> assignments
+            List<@NotNull(message = "Atama boş olamaz") Assignment> assignments,
+
+            @Size(max = 1000, message = "Sorgulama koşulu en fazla 1000 karakter olabilir")
+            String untilCondition,
+
+            Integer pollIntervalMs,
+
+            Integer pollTimeoutMs
     ) {
 
         public StepRequest {
             type = type == null ? StepType.REQUEST : type;
+            phase = phase == null ? StepPhase.MAIN : phase;
         }
 
         /** Test adımı, yalnızca test ve anahtar (kısa biçim ve testler için). */
         public static StepRequest request(Long testCaseId, String key) {
-            return new StepRequest(StepType.REQUEST, testCaseId, key, null, null, null, null);
+            return new StepRequest(StepType.REQUEST, StepPhase.MAIN, testCaseId, key, null, null, null, null, null,
+                    null, null);
         }
     }
 

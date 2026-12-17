@@ -37,16 +37,22 @@ final class StepEvaluator {
      * Koşulun sonucu.
      *
      * @param holds true: adım çalışır; false: atlanır
-     * @param shown koşul ve değerleri yazılmış hali, maskeli ("{{data.tip}} == 'EFT' → FAST == 'EFT'")
-     * @param error null değilse koşul hesaplanamadı (adım KALIR, senaryo durur); holds o zaman anlamsız
+     * @param shown  koşul ve değerleri yazılmış hali, maskeli ("{{data.tip}} == 'EFT' → FAST == 'EFT'")
+     * @param values yalnızca değerleri yazılmış hali, maskeli ("FAST == 'EFT'"); sorgula adımı her sorguda bunu
+     *               gösterir (formülün kendisi her satırda tekrar etmesin)
+     * @param error  null değilse koşul hesaplanamadı; holds o zaman anlamsız. Adımın koşulunda adım KALIR; sorgula
+     *               adımının bitme koşulunda "henüz değil" sayılır (bkz. StepPoller)
      */
-    record Condition(boolean holds, String shown, String error) {
+    record Condition(boolean holds, String shown, String values, String error) {
     }
 
     static Condition condition(String formula, VariableContext context) {
         SecretMasker masker = masker(context);
         TemplateResolver.Lookup once = TemplateResolver.readOnce(ref -> context.lookup(ref, null));
-        String shown = shown(formula, once, masker);
+        String calculation = TemplateResolver.resolveText(formula, once, new HashSet<>());
+        // Formülde değişken yoksa değerleri yazılmış hali kendisiyle aynı; iki kez gösterme.
+        String shown = shorten(masker.maskText(calculation.equals(formula) ? formula : formula + " → " + calculation));
+        String values = shorten(masker.maskText(calculation));
         try {
             TypedValue result = Expression.parse(formula).evaluate(once);
             // Koşul doğru ya da yanlış olmalı. "true"/"false" metni de kabul (CSV'den gelen "true" gibi);
@@ -54,12 +60,12 @@ final class StepEvaluator {
             if (result.type() == TypedValue.ValueType.BOOLEAN
                     || (result.type() == TypedValue.ValueType.TEXT
                     && (result.text().equals("true") || result.text().equals("false")))) {
-                return new Condition(result.text().equals("true"), shown, null);
+                return new Condition(result.text().equals("true"), shown, values, null);
             }
-            return new Condition(false, shown, "Koşul doğru ya da yanlış (true/false) sonuç vermeli; sonuç: "
+            return new Condition(false, shown, values, "Koşul doğru ya da yanlış (true/false) sonuç vermeli; sonuç: "
                     + shorten(masker.maskText(result.text())) + ". Karşılaştırma için ==, !=, <, > kullanın.");
         } catch (ExpressionException e) {
-            return new Condition(false, shown, shorten(masker.maskText(e.getMessage())));
+            return new Condition(false, shown, values, shorten(masker.maskText(e.getMessage())));
         }
     }
 
@@ -108,12 +114,6 @@ final class StepEvaluator {
     // Bağlamdaki sırlar (sır adlı değişkenler, adım çıktıları, ortamların gizli değerleri) ile kurulan maskeleyici.
     private static SecretMasker masker(VariableContext context) {
         return new SecretMasker(null, context.secretValues());
-    }
-
-    private static String shown(String formula, TemplateResolver.Lookup lookup, SecretMasker masker) {
-        String calculation = TemplateResolver.resolveText(formula, lookup, new HashSet<>());
-        // Formülde değişken yoksa değerleri yazılmış hali kendisiyle aynı; iki kez gösterme.
-        return shorten(masker.maskText(calculation.equals(formula) ? formula : formula + " → " + calculation));
     }
 
     private static String display(String name, TypedValue value, SecretMasker masker) {

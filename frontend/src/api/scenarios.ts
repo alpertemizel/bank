@@ -6,20 +6,32 @@ import type { EnvironmentChoice } from './environments'
 import type { ProjectRef } from './projects'
 import type { TestRunResponse } from './testCases'
 
-// Adımın türü (V20): test (HTTP isteği), bekleme ya da değişken atama.
-export type StepType = 'REQUEST' | 'DELAY' | 'SET_VARIABLE'
+// Adımın türü (V20, V22): test (HTTP isteği), bekleme, değişken atama ya da sorgula (testi koşul sağlanana kadar
+// tekrar çalıştırır).
+export type StepType = 'REQUEST' | 'DELAY' | 'SET_VARIABLE' | 'POLL'
+
+// Adımın bölümü (V23): ana adım ya da temizlik adımı. Temizlik adımları listenin sonunda durur ve ana adımlar nasıl
+// biterse bitsin (geçti, kaldı, belirsiz, süre doldu) çalışır; Java'daki finally bloğu gibi. Kalırsa senaryonun
+// sonucu değişmez, yalnızca uyarı verilir.
+export type StepPhase = 'MAIN' | 'CLEANUP'
+
+// Test çalıştıran adım mı (testCaseId dolu)? Test adımı ve sorgula adımı.
+export function runsTest(type: StepType): boolean {
+  return type === 'REQUEST' || type === 'POLL'
+}
 
 // "Değişken ata" adımında bir atama: formülün sonucu bu ada yazılır.
 export type Assignment = { name: string; formula: string }
 
 // Senaryonun bir adımı. position 1'den başlar.
 // key: adımın anahtarı; sonraki adımlar bu adımın çıktılarını {{steps.key.ad}} ile kullanır.
-// Test alanları (testCaseId … projectName) yalnızca REQUEST'te dolu; delayMs yalnızca DELAY'de, assignments
-// yalnızca SET_VARIABLE'da.
+// Test alanları (testCaseId … projectName) yalnızca test çalıştıran adımda (REQUEST, POLL) dolu; delayMs yalnızca
+// DELAY'de, assignments yalnızca SET_VARIABLE'da, sorgulama alanları yalnızca POLL'da.
 export type ScenarioStep = {
   position: number
   key: string
   type: StepType
+  phase: StepPhase
   // Verilen görünen ad; verilmediyse null
   name: string | null
   // Ekranda gösterilecek ad: verilen ad, yoksa testin adı ya da "Bekle" / "Değişken ata"
@@ -34,6 +46,10 @@ export type ScenarioStep = {
   projectName: string | null
   delayMs: number | null
   assignments: Assignment[] | null
+  // Sorgula adımı: koşul doğru olunca durur; sorgular arası bekleme ve en uzun toplam süre (ms)
+  untilCondition: string | null
+  pollIntervalMs: number | null
+  pollTimeoutMs: number | null
   // Sonraki adımlara verdiği değerlerin adları: test adımında httpStatus ve yanıttan çektikleri,
   // atama adımında atadıkları
   outputs: string[]
@@ -41,6 +57,11 @@ export type ScenarioStep = {
 
 // Bekleme adımının üst sınırı; backend StepRules.MAX_DELAY_MS ile aynı.
 export const MAX_DELAY_MS = 60_000
+
+// Sorgula adımının sınırları (backend StepRules ile aynı): aralık 1–60 sn, en uzun süre en fazla 5 dk.
+export const MIN_POLL_INTERVAL_MS = 1_000
+export const MAX_POLL_INTERVAL_MS = 60_000
+export const MAX_POLL_TIMEOUT_MS = 300_000
 
 export type Scenario = {
   id: number
@@ -63,16 +84,21 @@ export type Scenario = {
 }
 
 // Kaydederken adımlar çalışma sırasıyla. Anahtar boşsa backend testin / adımın adından üretir. Her tür yalnızca
-// kendi alanını kullanır (REQUEST: testCaseId, DELAY: delayMs, SET_VARIABLE: assignments). condition boşsa
-// (null) adım her zaman çalışır.
+// kendi alanını kullanır (REQUEST: testCaseId, DELAY: delayMs, SET_VARIABLE: assignments, POLL: testCaseId ve
+// sorgulama alanları). condition boşsa (null) adım her zaman çalışır.
 export type ScenarioStepRequest = {
   type: StepType
+  // Ana adımlar önce, temizlik adımları en sonda olmalı (backend de 400 ile denetler).
+  phase: StepPhase
   key: string
   name: string | null
   condition: string | null
   testCaseId: number | null
   delayMs: number | null
   assignments: Assignment[] | null
+  untilCondition: string | null
+  pollIntervalMs: number | null
+  pollTimeoutMs: number | null
 }
 
 export type ScenarioRequest = {
@@ -106,6 +132,8 @@ export type ScenarioStepResult = {
   key?: string | null
   // Faz 3b öncesi kayıtlarda yok (hepsi test adımıydı).
   type?: StepType | null
+  // Faz 4c öncesi kayıtlarda yok (hepsi ana adımdı).
+  phase?: StepPhase | null
   name?: string | null
   testCaseId: number | null
   testCaseName: string | null
@@ -121,7 +149,31 @@ export type ScenarioStepResult = {
   durationMs?: number | null
   // "Değişken ata" adımının atadıkları
   variables?: AssignedVariable[] | null
+  // Test sonucu; sorgula adımında SON sorgunun sonucu
   result: TestRunResponse | null
+  // Sorgula adımının sorguları (Faz 4b); diğer adımlarda ve eski kayıtlarda yok
+  poll?: PollSummary | null
+}
+
+// Sorgula adımının özeti. Yalnızca son sorgunun yanıtı tam saklanır; öncekilerden kısa bir satır kalır, en fazla
+// son 20'si (count bundan büyük olabilir).
+export type PollSummary = {
+  until: string
+  satisfied: boolean
+  count: number
+  attempts: PollAttempt[]
+}
+
+export type PollAttempt = {
+  number: number
+  // Yanıtın durum kodu; istek gönderilemediyse null
+  httpStatus: number | null
+  durationMs: number
+  // Koşulun değerleri yazılmış hali, maskeli: "PENDING == 'COMPLETED'"
+  values: string | null
+  holds: boolean
+  // Koşul hesaplanamadıysa (ör. yanıtta henüz alan yok) ya da istek gönderilemediyse nedeni
+  error: string | null
 }
 
 export type ScenarioRunResponse = {
@@ -137,6 +189,9 @@ export type ScenarioRunResponse = {
   totalSteps: number
   // Süre sınırı gibi bir sınır yüzünden erken durduysa nedeni; eski geçmiş kayıtlarında yok.
   stopReason?: string | null
+  // Temizlik tamamlanamadıysa uyarı ("test verisi kalmış olabilir"). Senaryonun sonucunu değiştirmez; geçen ve toplam
+  // adım sayıları yalnızca ana adımları sayar. Eski kayıtlarda yok.
+  cleanupWarning?: string | null
   // Veri setli çalıştırmada boş; adımlar iterasyonların içinde.
   steps: ScenarioStepResult[]
   // Geçmişteki kaydın numarası; yalnızca çalıştırma yanıtında dolu.
@@ -158,7 +213,10 @@ export type IterationResult = {
   // false: adımların istek/yanıt gövdeleri saklanmadı (yalnızca durum, süre, doğrulamalar). Çok satırlı
   // çalıştırmalarda ilk 20 iterasyon ve sonrasında kalan ilk 20 iterasyon ayrıntılı saklanır.
   detailed: boolean
+  // Ana adımlar, sonra temizlik adımları; passedSteps yalnızca ana adımları sayar.
   steps: ScenarioStepResult[]
+  // Bu iterasyonun temizliği tamamlanamadıysa uyarı; yoksa null (eski kayıtlarda yok).
+  cleanupWarning?: string | null
 }
 
 // Özet sayılar: veri setinde iterasyon, yoksa adım ("8/10 iterasyon", "3/3 adım").

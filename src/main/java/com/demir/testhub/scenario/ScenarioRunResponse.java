@@ -24,6 +24,9 @@ import java.util.Map;
  * @param durationMs       tüm senaryonun süresi
  * @param stopReason       senaryo bir sınır yüzünden erken durduysa nedeni (ör. süre sınırı); yoksa null.
  *                         Bir adımın kalması burada yazılmaz, o adımın sonucunda görünür.
+ * @param cleanupWarning   temizlik adımları (Faz 4c) tamamlanamadıysa uyarı ("test verisi kalmış olabilir"); yoksa
+ *                         null. Temizlik senaryonun sonucunu (passed, passedSteps) değiştirmez; geçen ve toplam adım
+ *                         sayıları yalnızca ana adımları sayar.
  * @param runId            geçmişteki kaydın numarası; geçmişe yazılan JSON'da null (bkz. SuiteRunResponse)
  * @param dataset          kullanılan veri seti; yoksa null
  * @param passedIterations geçen iterasyon sayısı; veri seti yoksa null
@@ -39,6 +42,7 @@ public record ScenarioRunResponse(
         int passedSteps,
         int totalSteps,
         String stopReason,
+        String cleanupWarning,
         List<StepResult> steps,
         Long runId,
         DatasetRef dataset,
@@ -64,26 +68,65 @@ public record ScenarioRunResponse(
     /**
      * @param key        adımın anahtarı (V19); eski kayıtlarda (Faz 2 öncesi geçmiş) yok, null
      * @param type       adımın türü (V20); eski kayıtlarda null (hepsi test adımıydı)
+     * @param phase      ana adım (MAIN) ya da temizlik adımı (CLEANUP, V23); eski kayıtlarda null (hepsi ana adımdı)
      * @param name       ekrandaki adı: verilen ad, testin adı ya da "Bekle" / "Değişken ata"; eski kayıtlarda null
      *                   (testCaseName kullanılır)
      * @param testCaseId test alanları (testCaseId … projectName) yalnızca test adımında dolu
      * @param condition  adımın koşulu ve değerleri yazılmış hali, maskeli ("{{data.tip}} == 'EFT' → FAST == 'EFT'");
      *                   koşulsuz adımda null
      * @param message    durumun açıklaması: "Koşul sağlanmadı", "2000 ms beklendi", hesap hatası...; yoksa null
-     * @param durationMs bekleme ve atama adımının süresi; test adımında null (süre result içinde)
+     * @param durationMs bekleme, atama ve sorgula adımının (tüm sorguların) süresi; test adımında null (süre result
+     *                   içinde)
      * @param variables  "değişken ata" adımının atadıkları, maskeli; diğer adımlarda null
-     * @param result     adımın test sonucu (TestRunResponse ile aynı); test adımı çalışmadıysa ve diğer türlerde null
+     * @param result     adımın test sonucu (TestRunResponse ile aynı); sorgula adımında SON sorgunun sonucu. Adım
+     *                   çalışmadıysa ve test çalıştırmayan türlerde null
+     * @param poll       sorgula adımının sorguları (Faz 4b); diğer adımlarda ve eski kayıtlarda null
      */
-    public record StepResult(int position, String key, StepType type, String name, Long testCaseId,
+    public record StepResult(int position, String key, StepType type, StepPhase phase, String name, Long testCaseId,
                              String testCaseName, Long projectId, String projectName, StepStatus status,
                              String condition, String message, Long durationMs, List<AssignedVariable> variables,
-                             TestRunResponse result) {
+                             TestRunResponse result, PollSummary poll) {
 
-        /** İstek/yanıt gövdeleri ve başlıkları atılmış hali (bkz. IterationResult.detailed). */
+        /** İstek/yanıt gövdeleri ve başlıkları atılmış, sorgu listesi kısaltılmış hali (bkz. IterationResult.detailed). */
         StepResult compact() {
-            return result == null ? this : new StepResult(position, key, type, name, testCaseId, testCaseName,
-                    projectId, projectName, status, condition, message, durationMs, variables, result.compact());
+            return new StepResult(position, key, type, phase, name, testCaseId, testCaseName, projectId, projectName, status,
+                    condition, message, durationMs, variables, result == null ? null : result.compact(),
+                    poll == null ? null : poll.compact());
         }
+    }
+
+    /**
+     * Sorgula adımının özeti (Faz 4b). Yalnızca SON sorgunun yanıtı tam saklanır (StepResult.result); öncekilerden
+     * kısa bir satır kalır. 5 dakikalık bir sorgulama 300 sorgu yapabilir; hepsi saklanmaz, son
+     * StepPoller.MAX_SHOWN_POLLS tanesi tutulur.
+     *
+     * @param until     bitme koşulu (formül)
+     * @param satisfied koşul sağlandı mı
+     * @param count     yapılan sorgu sayısı (attempts'tekinden fazla olabilir)
+     * @param attempts  son sorgular, sırasıyla
+     */
+    public record PollSummary(String until, boolean satisfied, int count, List<PollAttempt> attempts) {
+
+        /** Ayrıntısız iterasyonlarda yalnızca son 3 sorgu. */
+        PollSummary compact() {
+            return attempts.size() <= 3 ? this
+                    : new PollSummary(until, satisfied, count,
+                    List.copyOf(attempts.subList(attempts.size() - 3, attempts.size())));
+        }
+    }
+
+    /**
+     * Sorgula adımında bir sorgu.
+     *
+     * @param number     1'den başlayan sorgu numarası
+     * @param httpStatus yanıtın durum kodu; istek gönderilemediyse null
+     * @param durationMs sorgunun süresi (istek ve koşul; sorgular arası bekleme hariç)
+     * @param values     koşulun değerleri yazılmış hali, maskeli ("PENDING == 'COMPLETED'"); istek gönderilemediyse null
+     * @param holds      koşul doğru çıktı
+     * @param error      koşul hesaplanamadıysa ya da istek gönderilemediyse nedeni; yoksa null
+     */
+    public record PollAttempt(int number, Integer httpStatus, long durationMs, String values, boolean holds,
+                              String error) {
     }
 
     /**
@@ -107,14 +150,16 @@ public record ScenarioRunResponse(
      *                    doğrulama ve çekilen değişken sonuçları var). 1000 satırlık bir çalıştırmanın her yanıtı
      *                    saklansa geçmiş tablosu şişerdi; ilk iterasyonlar ve kalanların ilkleri ayrıntılı tutulur
      *                    (bkz. ScenarioRunService).
+     * @param steps       ana adımlar, sonra temizlik adımları; passedSteps yalnızca ana adımları sayar
+     * @param cleanupWarning bu iterasyonun temizliği tamamlanamadıysa uyarı; yoksa null
      */
     public record IterationResult(int index, Map<String, String> data, StepStatus status, int passedSteps,
-                                  long durationMs, boolean detailed, List<StepResult> steps) {
+                                  long durationMs, boolean detailed, List<StepResult> steps, String cleanupWarning) {
     }
 
     public ScenarioRunResponse withRunId(Long runId) {
         return new ScenarioRunResponse(scenarioId, scenarioName, environments, startedAt, durationMs, passed,
-                passedSteps, totalSteps, stopReason, steps, runId, dataset, passedIterations, totalIterations,
+                passedSteps, totalSteps, stopReason, cleanupWarning, steps, runId, dataset, passedIterations, totalIterations,
                 iterations);
     }
 }
