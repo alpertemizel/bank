@@ -48,23 +48,49 @@ public record ScenarioRunResponse(
 ) {
 
     /**
-     * PASSED/FAILED: adım (iterasyon) çalıştı. SKIPPED: hiç çalıştırılmadı; adımda önceki bir adım kaldığı ya da
-     * süre sınırı dolduğu için, iterasyonda süre sınırı dolduğu için.
+     * PASSED/FAILED: adım (iterasyon) çalıştı. SKIPPED: hiç çalıştırılmadı; adımda önceki bir adım kaldığı,
+     * süre sınırı dolduğu ya da adımın koşulu sağlanmadığı için (message hangisi olduğunu söyler), iterasyonda süre
+     * sınırı dolduğu için.
+     *
+     * Koşulu sağlanmadığı için atlanan adım senaryoyu KALDIRMAZ: "EFT değilse bu adımı atla" bilerek kurulmuş bir
+     * daldır. Bu yüzden geçen adım sayısına (passedSteps) da girer; "3/3 adım" = hiçbir adım kalmadı.
      */
     public enum StepStatus { PASSED, FAILED, SKIPPED }
 
     /**
-     * @param key    adımın anahtarı (V19); eski kayıtlarda (Faz 2 öncesi geçmiş) yok, null
-     * @param result adımın test sonucu (TestRunResponse ile aynı); SKIPPED adımlarda null
+     * @param key        adımın anahtarı (V19); eski kayıtlarda (Faz 2 öncesi geçmiş) yok, null
+     * @param type       adımın türü (V20); eski kayıtlarda null (hepsi test adımıydı)
+     * @param name       ekrandaki adı: verilen ad, testin adı ya da "Bekle" / "Değişken ata"; eski kayıtlarda null
+     *                   (testCaseName kullanılır)
+     * @param testCaseId test alanları (testCaseId … projectName) yalnızca test adımında dolu
+     * @param condition  adımın koşulu ve değerleri yazılmış hali, maskeli ("{{data.tip}} == 'EFT' → FAST == 'EFT'");
+     *                   koşulsuz adımda null
+     * @param message    durumun açıklaması: "Koşul sağlanmadı", "2000 ms beklendi", hesap hatası...; yoksa null
+     * @param durationMs bekleme ve atama adımının süresi; test adımında null (süre result içinde)
+     * @param variables  "değişken ata" adımının atadıkları, maskeli; diğer adımlarda null
+     * @param result     adımın test sonucu (TestRunResponse ile aynı); test adımı çalışmadıysa ve diğer türlerde null
      */
-    public record StepResult(int position, String key, Long testCaseId, String testCaseName, Long projectId,
-                             String projectName, StepStatus status, TestRunResponse result) {
+    public record StepResult(int position, String key, StepType type, String name, Long testCaseId,
+                             String testCaseName, Long projectId, String projectName, StepStatus status,
+                             String condition, String message, Long durationMs, List<AssignedVariable> variables,
+                             TestRunResponse result) {
 
         /** İstek/yanıt gövdeleri ve başlıkları atılmış hali (bkz. IterationResult.detailed). */
         StepResult compact() {
-            return result == null ? this : new StepResult(position, key, testCaseId, testCaseName, projectId,
-                    projectName, status, result.compact());
+            return result == null ? this : new StepResult(position, key, type, name, testCaseId, testCaseName,
+                    projectId, projectName, status, condition, message, durationMs, variables, result.compact());
         }
+    }
+
+    /**
+     * "Değişken ata" adımında bir atamanın sonucu.
+     *
+     * @param formula     yazılan formül
+     * @param calculation formülün değerleri yazılmış hali ("1000.00 - 150"), maskeli
+     * @param value       sonuç, maskeli (adı sır gibi olan değişkende "****"); hesaplanamadıysa null
+     * @param error       hesaplanamadıysa nedeni; yoksa null
+     */
+    public record AssignedVariable(String name, String formula, String calculation, String value, String error) {
     }
 
     /**

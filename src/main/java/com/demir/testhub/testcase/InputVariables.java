@@ -104,6 +104,35 @@ public final class InputVariables {
         return collect(steps, true);
     }
 
+    /**
+     * Sırayla çalışan bir parça (Faz 3b): önce refs içindeki başvurular kullanılır, sonra produces içindeki düz adlar
+     * bilinir hale gelir. Senaryo adımları bu parçalara bölünür:
+     *   koşul                 → (koşulun başvuruları, —)
+     *   test adımı            → (isteğin başvuruları, çektiği değişkenler), (doğrulamaların başvuruları, —)
+     *   "değişken ata" adımı  → her atama için (formülün başvuruları, atanan ad)
+     */
+    public record Segment(List<VariableRef> refs, List<String> produces) {
+    }
+
+    /** Bir testin parçaları: önce istek (sonra çektikleri bilinir), sonra doğrulamalar. */
+    public static List<Segment> segmentsOf(TestCaseResponse testCase) {
+        TestRefs refs = refsOf(testCase);
+        return List.of(
+                new Segment(refs.request(), testCase.extractions().stream().map(Extraction::variable).toList()),
+                new Segment(refs.assertions(), List.of()));
+    }
+
+    /** Sırayla çalışan parçaların dışarıdan istediği düz adlar (senaryo gibi zincirli). */
+    public static List<String> ofSegments(List<Segment> segments) {
+        Set<String> known = new HashSet<>();
+        Set<String> inputs = new LinkedHashSet<>();
+        for (Segment segment : segments) {
+            addUnknown(segment.refs(), known, inputs);
+            known.addAll(segment.produces());
+        }
+        return List.copyOf(inputs);
+    }
+
     /** Takım: testler bağımsız, her test yalnızca dışarıdan gelen değişkenlerle başlar. */
     public static List<String> ofSuite(List<TestCaseResponse> testCases) {
         return collect(testCases, false);

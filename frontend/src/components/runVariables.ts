@@ -165,30 +165,116 @@ export function stepRefsIn(testCases: VariableSource[]): string[] {
   return [...refs]
 }
 
-// Senaryo adımlarının {{steps.anahtar.x}} sorunları, adım başına (backend ScenarioService.checkStepRefs ile aynı
-// kural): anahtar senaryoda olmalı, adımdan ÖNCE çalışmalı (doğrulamalarda adımın kendisi de olur) ve o adımın
-// testi x'i yanıttan çekmeli. Dönen dizinin i. elemanı i. adımın sorunları.
-export function stepRefProblems(steps: { key: string; testCase: VariableSource }[]): string[][] {
+// ---- Senaryo adımları ----
+// Backend'deki ScenarioService.RunStep ve checkStepRefs kurallarının aynısı; form kaydedilmeden hesaplanır.
+
+// Formdaki bir adımın değişken açısından görünümü. testCase yalnızca test adımında (seçili test bulunduysa).
+export type FlowStep = {
+  key: string
+  type: 'REQUEST' | 'DELAY' | 'SET_VARIABLE'
+  condition: string
+  testCase: VariableSource | null
+  assignments: { name: string; formula: string }[]
+}
+
+// Her test adımının otomatik çıktısı: yanıtın HTTP durum kodu (backend TestRunner.HTTP_STATUS).
+export const HTTP_STATUS = 'httpStatus'
+
+// Adımın sonraki adımlara verdiği değerlerin adları ({{steps.anahtar.ad}} içindeki "ad").
+export function stepOutputs(step: FlowStep): string[] {
+  if (step.type === 'REQUEST') {
+    return [...new Set([HTTP_STATUS, ...(step.testCase?.extractions.map((e) => e.variable) ?? [])])]
+  }
+  if (step.type === 'SET_VARIABLE') {
+    return step.assignments.map((a) => a.name.trim()).filter((n) => NAME_PATTERN.test(n))
+  }
+  return []
+}
+
+// Adımda sırayla kullanılan başvurular ve ardından bilinir hale gelen düz adlar (backend InputVariables.Segment).
+// selfAllowed: yalnızca doğrulamalar adımın kendi çıktısını kullanabilir (yanıt geldikten sonra hesaplanırlar).
+type Segment = { refs: VariableRef[]; produces: string[]; selfAllowed: boolean }
+
+function segmentsOf(step: FlowStep): Segment[] {
+  const segments: Segment[] = [{ refs: refsIn(step.condition), produces: [], selfAllowed: false }]
+  if (step.type === 'REQUEST' && step.testCase) {
+    const extracted = step.testCase.extractions.map((e) => e.variable)
+    segments.push({ refs: requestRefs(step.testCase), produces: extracted, selfAllowed: false })
+    segments.push({ refs: assertionRefs(step.testCase), produces: [], selfAllowed: true })
+  }
+  if (step.type === 'SET_VARIABLE') {
+    for (const a of step.assignments) {
+      segments.push({ refs: refsIn(a.formula), produces: [a.name.trim()], selfAllowed: false })
+    }
+  }
+  return segments
+}
+
+// Senaryonun dışarıdan istediği, varsayılanı girilmesi gereken düz adlar: adımlarda (koşul, istek, doğrulama,
+// atama) kullanılıp önceki bir adımca çekilmeyen ya da atanmayanlar. Sırlar kaydedilemediği için listede yok.
+export function scenarioInputs(steps: FlowStep[]): string[] {
+  const inputs = new Set<string>()
+  const known = new Set<string>()
+  for (const segment of steps.flatMap(segmentsOf)) {
+    segment.refs.filter((r) => r.kind === 'plain' && !known.has(r.name)).forEach((r) => inputs.add(r.name))
+    segment.produces.forEach((name) => known.add(name))
+  }
+  return [...inputs].filter((name) => !isSecretName(name))
+}
+
+// Adımların {{data.x}} ile kullandığı veri seti sütunları, ilk geçtikleri sırayla.
+export function scenarioDataColumns(steps: FlowStep[]): string[] {
+  const columns = new Set<string>()
+  steps.flatMap(segmentsOf).forEach((s) => s.refs.filter((r) => r.kind === 'data').forEach((r) => columns.add(r.name)))
+  return [...columns]
+}
+
+// Adımların başvuru sorunları, adım başına (backend ScenarioService.checkStepRefs ve StepRules ile aynı kural):
+// - {{steps.anahtar.x}}: anahtar senaryoda olmalı, adımdan ÖNCE çalışmalı (doğrulamalarda adımın kendisi de olur)
+//   ve o adımın x diye bir çıktısı olmalı.
+// - Koşulda ve atamada {{env.x}} / {{secret.x}} kullanılamaz (ortamları yok).
+// Dönen dizinin i. elemanı i. adımın sorunları.
+export function stepRefProblems(steps: FlowStep[]): string[][] {
   const indexByKey = new Map(steps.map((s, i) => [s.key, i]))
   return steps.map((step, i) => {
     const problems: string[] = []
     const seen = new Set<string>()
-    const check = (ref: VariableRef, inAssertion: boolean) => {
-      if (ref.kind !== 'step' || seen.has(ref.raw)) return
-      seen.add(ref.raw)
-      const source = indexByKey.get(ref.stepKey!)
-      if (source === undefined) {
-        problems.push(`{{${ref.raw}}}: '${ref.stepKey}' anahtarlı adım yok`)
-      } else if (source > i || (source === i && !inAssertion)) {
-        problems.push(`{{${ref.raw}}}: '${ref.stepKey}' adımı ${source === i ? 'bu adımın kendisi' : 'bu adımdan sonra'}`)
-      } else if (!steps[source].testCase.extractions.some((e) => e.variable === ref.name)) {
-        problems.push(`{{${ref.raw}}}: '${ref.stepKey}' adımı '${ref.name}' değişkenini çekmiyor`)
+    for (const segment of segmentsOf(step)) {
+      for (const ref of segment.refs) {
+        if (ref.kind !== 'step' || seen.has(ref.raw)) continue
+        seen.add(ref.raw)
+        const source = indexByKey.get(ref.stepKey!)
+        if (source === undefined) {
+          problems.push(`{{${ref.raw}}}: '${ref.stepKey}' anahtarlı adım yok`)
+        } else if (source > i || (source === i && !segment.selfAllowed)) {
+          problems.push(`{{${ref.raw}}}: '${ref.stepKey}' adımı ${source === i ? 'bu adımın kendisi' : 'bu adımdan sonra'}`)
+        } else if (!stepOutputs(steps[source]).includes(ref.name)) {
+          const outputs = stepOutputs(steps[source])
+          problems.push(
+            `{{${ref.raw}}}: '${ref.stepKey}' adımının '${ref.name}' diye bir çıktısı yok` +
+              (outputs.length > 0 ? ` (çıktıları: ${outputs.join(', ')})` : ''),
+          )
+        }
       }
     }
-    requestRefs(step.testCase).forEach((r) => check(r, false))
-    assertionRefs(step.testCase).forEach((r) => check(r, true))
+    const formulaRefs = [
+      ...refsIn(step.condition),
+      ...(step.type === 'SET_VARIABLE' ? step.assignments.flatMap((a) => refsIn(a.formula)) : []),
+    ]
+    for (const ref of formulaRefs.filter((r) => r.kind === 'env' || r.kind === 'secret')) {
+      problems.push(`{{${ref.raw}}}: ortam değişkenleri koşulda ve atamada kullanılamaz`)
+    }
     return problems
   })
+}
+
+// i. adımdan önce bilinen değişkenler ({{ }} olmadan): önceki adımların çıktıları ({{steps.x.y}}) ve
+// yanıttan çekilen / atanan düz adlar. Formül kutusunun değişken çiplerinde gösterilir.
+export function variablesBefore(steps: FlowStep[], index: number): string[] {
+  const earlier = steps.slice(0, index)
+  const stepVars = earlier.flatMap((s) => stepOutputs(s).map((o) => `steps.${s.key}.${o}`))
+  const plain = earlier.flatMap((s) => stepOutputs(s).filter((o) => o !== HTTP_STATUS || s.type !== 'REQUEST'))
+  return [...new Set([...stepVars, ...plain])]
 }
 
 // Adım anahtarı önerisi, testin adından (backend StepKeys.fromName ile aynı): "Token al" → "tokenAl",

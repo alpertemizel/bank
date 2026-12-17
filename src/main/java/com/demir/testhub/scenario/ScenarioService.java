@@ -12,11 +12,11 @@ import com.demir.testhub.dataset.DatasetRows;
 import com.demir.testhub.dataset.DatasetService;
 import com.demir.testhub.project.ProjectNames;
 import com.demir.testhub.project.ProjectRef;
-import com.demir.testhub.testcase.Extraction;
 import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.TestCaseService;
 import com.demir.testhub.testcase.Variables;
+import com.demir.testhub.variable.Placeholders;
 import com.demir.testhub.variable.VariableRef;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,8 +69,65 @@ public class ScenarioService {
         this.auditService = auditService;
     }
 
-    /** Çalıştırılacak bir adım: anahtarı ve testinin tam hali. */
-    public record RunStep(String key, TestCaseResponse testCase) {
+    /**
+     * Çalıştırılacak bir adım: kayıtlı hali ve (test adımıysa) testinin tam hali.
+     *
+     * @param testCase yalnızca REQUEST adımında dolu; bekleme ve atama adımlarında null
+     */
+    public record RunStep(ScenarioStep step, TestCaseResponse testCase) {
+
+        public String key() {
+            return step.stepKey();
+        }
+
+        public StepType type() {
+            return step.type();
+        }
+
+        /** Ekranda görünen ad: verilen ad; yoksa testin adı ya da türün adı ("Bekle"). */
+        public String displayName() {
+            if (step.name() != null) {
+                return step.name();
+            }
+            return testCase != null ? testCase.name() : StepRules.typeLabel(step.type());
+        }
+
+        /**
+         * Sonraki adımlara verdiği değerlerin adları ({{steps.anahtar.ad}} içindeki "ad"):
+         * test adımında httpStatus + yanıttan çektikleri, atama adımında atadıkları, beklemede hiçbiri.
+         */
+        public List<String> outputs() {
+            return switch (step.type()) {
+                case REQUEST -> {
+                    // LinkedHashSet: testin kendisi "httpStatus" adında bir değişken çekiyorsa iki kez yazılmasın.
+                    Set<String> names = new LinkedHashSet<>();
+                    names.add(StepRules.HTTP_STATUS);
+                    testCase.extractions().forEach(e -> names.add(e.variable()));
+                    yield List.copyOf(names);
+                }
+                case SET_VARIABLE -> step.assignments().stream().map(Assignment::name).toList();
+                case DELAY -> List.of();
+            };
+        }
+
+        /** Değişken toplama için sırayla kullanılan başvurular ve üretilen adlar (bkz. InputVariables.Segment). */
+        List<InputVariables.Segment> segments() {
+            List<InputVariables.Segment> segments = new ArrayList<>();
+            segments.add(new InputVariables.Segment(StepRules.conditionRefs(step), List.of()));
+            switch (step.type()) {
+                case REQUEST -> segments.addAll(InputVariables.segmentsOf(testCase));
+                case SET_VARIABLE -> step.assignments().forEach(a -> segments.add(
+                        new InputVariables.Segment(Placeholders.refsIn(a.formula()), List.of(a.name()))));
+                case DELAY -> {
+                }
+            }
+            return segments;
+        }
+
+        /** Adımın tüm başvuruları: koşul, istek, doğrulamalar, atama formülleri. */
+        List<VariableRef> allRefs() {
+            return segments().stream().flatMap(s -> s.refs().stream()).toList();
+        }
     }
 
     /**
@@ -80,9 +137,9 @@ public class ScenarioService {
      */
     public record Loaded(ScenarioResponse scenario, List<RunStep> steps, DatasetRows dataset) {
 
-        /** Adımların testleri, sırasıyla. */
+        /** Test adımlarının testleri, sırasıyla (bekleme ve atama adımlarının testi yok). */
         public List<TestCaseResponse> testCases() {
-            return steps.stream().map(RunStep::testCase).toList();
+            return steps.stream().map(RunStep::testCase).filter(Objects::nonNull).toList();
         }
 
         /** Adımlardaki projeler, ilk geçtikleri sırayla (her biri için bir ortam seçilecek). */
@@ -205,7 +262,14 @@ public class ScenarioService {
         if (requested.size() > ScenarioRequest.MAX_STEPS) {
             throw new BadRequestException("Bir senaryoda en fazla " + ScenarioRequest.MAX_STEPS + " adım olabilir");
         }
-        List<Long> ids = requested.stream().map(ScenarioRequest.StepRequest::testCaseId).toList();
+        if (requested.stream().noneMatch(s -> s.type() == StepType.REQUEST)) {
+            // Bekleme ve atama adımları tek başına bir şey test etmez; ortam seçimi de test adımlarının projesinden.
+            throw new BadRequestException("Senaryoda en az bir test (istek) adımı olmalı");
+        }
+        List<Long> ids = requested.stream()
+                .filter(s -> s.type() == StepType.REQUEST && s.testCaseId() != null)
+                .map(ScenarioRequest.StepRequest::testCaseId)
+                .toList();
         Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(ids);
         for (Long testCaseId : ids) {
             if (!testCases.containsKey(testCaseId)) {
@@ -223,22 +287,39 @@ public class ScenarioService {
                 throw new NotFoundException("Veri seti bulunamadı: " + request.datasetId());
             }
         }
-        List<TestCaseResponse> stepTests = runSteps.stream().map(RunStep::testCase).toList();
         // Kaydederken boş veri seti kabul (satırlar sonra eklenebilir); çalıştırırken değil.
-        checkDataset(InputVariables.dataColumns(stepTests), dataset, false);
+        checkDataset(dataColumns(runSteps), dataset, false);
 
         scenario.setName(name);
         scenario.setDescription(blankToNull(request.description()));
         scenario.setSteps(steps);
         scenario.setDefaultVariables(Variables.checkDefaults(request.defaultVariables()));
         scenario.setDatasetId(request.datasetId());
-        InputVariables.requireDefaults(InputVariables.ofScenario(stepTests), scenario.getDefaultVariables(), "Senaryonun");
+        InputVariables.requireDefaults(inputVariables(runSteps), scenario.getDefaultVariables(), "Senaryonun");
         return new Applied(testCases, dataset);
     }
 
     /**
-     * İstenen adımlara anahtarlarını verir. Yazılan anahtar denetlenir (biçim, tekillik); boş bırakılanlar testin
-     * adından üretilir ("Token al" → "tokenAl"), yazılanlarla çakışmayacak şekilde.
+     * Senaryonun dışarıdan istediği düz değişkenler: adımlarda (koşul, istek, doğrulama, atama formülü) kullanılıp
+     * önceki bir adımca çekilmeyen ya da atanmayanlar.
+     */
+    private static List<String> inputVariables(List<RunStep> steps) {
+        return InputVariables.ofSegments(steps.stream().flatMap(s -> s.segments().stream()).toList());
+    }
+
+    /** Adımların {{data.x}} ile kullandığı veri seti sütunları, ilk geçtikleri sırayla. */
+    private static List<String> dataColumns(List<RunStep> steps) {
+        Set<String> columns = new LinkedHashSet<>();
+        steps.forEach(s -> s.allRefs().stream()
+                .filter(ref -> ref.kind() == VariableRef.Kind.DATA)
+                .forEach(ref -> columns.add(ref.name())));
+        return List.copyOf(columns);
+    }
+
+    /**
+     * İstenen adımlara anahtarlarını verir ve türlerine göre denetler (StepRules). Yazılan anahtar denetlenir
+     * (biçim, tekillik); boş bırakılanlar testin adından ya da adımın adından üretilir ("Token al" → "tokenAl",
+     * adsız bekleme → "bekle"), yazılanlarla çakışmayacak şekilde.
      */
     private static List<ScenarioStep> withKeys(List<ScenarioRequest.StepRequest> requested,
                                                Map<Long, TestCaseResponse> testCases) {
@@ -256,22 +337,27 @@ public class ScenarioService {
             }
         }
         List<ScenarioStep> steps = new ArrayList<>();
-        for (ScenarioRequest.StepRequest step : requested) {
+        for (int i = 0; i < requested.size(); i++) {
+            ScenarioRequest.StepRequest step = requested.get(i);
             String key = blankToNull(step.key());
             if (key == null) {
-                key = StepKeys.suggest(testCases.get(step.testCaseId()).name(), taken);
+                TestCaseResponse testCase = step.testCaseId() == null ? null : testCases.get(step.testCaseId());
+                key = StepKeys.suggest(StepRules.keySource(step, testCase == null ? null : testCase.name()), taken);
                 taken.add(key.toLowerCase(Locale.ROOT));
             }
-            steps.add(new ScenarioStep(step.testCaseId(), key));
+            steps.add(StepRules.normalize(step, key, i + 1));
         }
         return steps;
     }
 
     /**
-     * Adımların {{steps.anahtar.degisken}} başvuruları geçerli mi?
+     * Adımların {{steps.anahtar.degisken}} başvuruları geçerli mi? Koşullar, istekler, doğrulamalar ve atama
+     * formülleri denetlenir.
      * - "anahtar" senaryoda bir adım olmalı ve BU adımdan ÖNCE çalışmalı. (Doğrulamaların beklenen değerinde adımın
-     *   kendi anahtarı da olur: yanıt geldikten sonra kendi çektiğini karşılaştırabilir.)
-     * - O adımın testi "degisken"i yanıttan çekmeli (extraction).
+     *   kendi anahtarı da olur: yanıt geldikten sonra kendi çektiğini karşılaştırabilir. Koşul ise adımdan önce
+     *   hesaplanır, kendi çıktısını göremez.)
+     * - O adımın "degisken" diye bir çıktısı olmalı (bkz. RunStep.outputs: test adımında httpStatus ve yanıttan
+     *   çektikleri, atama adımında atadıkları).
      * Sorunların hepsi tek mesajda: kullanıcı tek tek kaydedip tek tek öğrenmesin.
      */
     static void checkStepRefs(List<RunStep> steps) {
@@ -282,13 +368,23 @@ public class ScenarioService {
         List<String> problems = new ArrayList<>();
         for (int i = 0; i < steps.size(); i++) {
             RunStep step = steps.get(i);
-            InputVariables.TestRefs refs = InputVariables.refsOf(step.testCase());
+            // Lambda'lar yalnızca değişmeyen ("effectively final") yerel değişkenleri kullanabilir; döngü sayacı i
+            // her turda değiştiği için sabit bir kopyası alınıyor.
+            int index = i;
             Set<String> seen = new LinkedHashSet<>();
-            for (VariableRef ref : refs.request()) {
-                checkStepRef(ref, i, false, steps, indexByKey, seen, problems);
+            for (VariableRef ref : StepRules.conditionRefs(step.step())) {
+                checkStepRef(ref, index, false, steps, indexByKey, seen, problems);
             }
-            for (VariableRef ref : refs.assertions()) {
-                checkStepRef(ref, i, true, steps, indexByKey, seen, problems);
+            switch (step.type()) {
+                case REQUEST -> {
+                    InputVariables.TestRefs refs = InputVariables.refsOf(step.testCase());
+                    refs.request().forEach(ref -> checkStepRef(ref, index, false, steps, indexByKey, seen, problems));
+                    refs.assertions().forEach(ref -> checkStepRef(ref, index, true, steps, indexByKey, seen, problems));
+                }
+                case SET_VARIABLE -> step.step().assignments().forEach(a -> Placeholders.refsIn(a.formula())
+                        .forEach(ref -> checkStepRef(ref, index, false, steps, indexByKey, seen, problems)));
+                case DELAY -> {
+                }
             }
         }
         if (!problems.isEmpty()) {
@@ -301,7 +397,7 @@ public class ScenarioService {
         if (ref.kind() != VariableRef.Kind.STEP || !seen.add(ref.raw())) {
             return;
         }
-        String where = (index + 1) + ". adım ('" + steps.get(index).testCase().name() + "'): {{" + ref.raw() + "}} ";
+        String where = (index + 1) + ". adım ('" + steps.get(index).displayName() + "'): {{" + ref.raw() + "}} ";
         Integer source = indexByKey.get(ref.stepKey());
         if (source == null) {
             problems.add(where + "— senaryoda '" + ref.stepKey() + "' anahtarlı adım yok. Adım anahtarları: "
@@ -313,12 +409,17 @@ public class ScenarioService {
                     + " çalışıyor; yalnızca önceki adımların çıktısı kullanılabilir.");
             return;
         }
-        TestCaseResponse sourceTest = steps.get(source).testCase();
-        List<String> outputs = sourceTest.extractions().stream().map(Extraction::variable).toList();
+        RunStep sourceStep = steps.get(source);
+        List<String> outputs = sourceStep.outputs();
         if (!outputs.contains(ref.name())) {
-            problems.add(where + "— '" + ref.stepKey() + "' adımının testi ('" + sourceTest.name() + "') '"
-                    + ref.name() + "' değişkenini yanıttan çekmiyor"
-                    + (outputs.isEmpty() ? "; hiç değişken çekmiyor." : ". Çektikleri: " + String.join(", ", outputs) + "."));
+            String what = switch (sourceStep.type()) {
+                case REQUEST -> "adımının testi ('" + sourceStep.testCase().name() + "') '" + ref.name()
+                        + "' değişkenini yanıttan çekmiyor";
+                case SET_VARIABLE -> "adımı '" + ref.name() + "' değişkenini atamıyor";
+                case DELAY -> "adımı bir bekleme adımı, çıktısı yok";
+            };
+            problems.add(where + "— '" + ref.stepKey() + "' " + what
+                    + (outputs.isEmpty() ? "." : ". Çıktıları: " + String.join(", ", outputs) + "."));
         }
     }
 
@@ -352,12 +453,19 @@ public class ScenarioService {
     }
 
     private static List<RunStep> runSteps(List<ScenarioStep> steps, Map<Long, TestCaseResponse> testCases) {
-        return steps.stream().map(s -> new RunStep(s.stepKey(), testCases.get(s.testCaseId()))).toList();
+        return steps.stream()
+                .map(s -> new RunStep(s, s.type() == StepType.REQUEST ? testCases.get(s.testCaseId()) : null))
+                .toList();
     }
 
-    // Denetim kaydı için: "login (#4)". Test id'si de yazılır; aynı anahtar başka teste verilmiş olabilir.
+    // Denetim kaydı için: "login (#4)", "bekle (2000 ms)", "hesapla (beklenen, fark)"; koşulluysa koşulu da.
+    // Test id'si de yazılır; aynı anahtar başka teste verilmiş olabilir.
     private static List<String> stepLabels(List<ScenarioStep> steps) {
-        return steps.stream().map(s -> s.stepKey() + " (#" + s.testCaseId() + ")").toList();
+        return steps.stream().map(s -> s.stepKey() + switch (s.type()) {
+            case REQUEST -> " (#" + s.testCaseId() + ")";
+            case DELAY -> " (" + s.delayMs() + " ms)";
+            case SET_VARIABLE -> " (" + String.join(", ", s.assignments().stream().map(Assignment::name).toList()) + ")";
+        } + (s.condition() == null ? "" : " koşul: " + s.condition())).toList();
     }
 
     /** Denetim kaydı için veri setinin adı; id'nin kendisi okuyana bir şey söylemez. */
@@ -378,22 +486,31 @@ public class ScenarioService {
         List<ScenarioResponse.Step> steps = new ArrayList<>();
         // LinkedHashSet: tekrar etmeyen ve eklenme sırasını koruyan küme; projeler adımlardaki sırayla listelenir.
         var projectIds = new LinkedHashSet<Long>();
-        List<ScenarioStep> scenarioSteps = scenario.getSteps();
-        for (int i = 0; i < scenarioSteps.size(); i++) {
-            ScenarioStep step = scenarioSteps.get(i);
-            TestCaseResponse testCase = testCases.get(step.testCaseId());
-            projectIds.add(testCase.projectId());
-            steps.add(new ScenarioResponse.Step(i + 1, step.stepKey(), testCase.id(), testCase.name(),
-                    testCase.method(), testCase.path(), testCase.projectId(), projectNames.get(testCase.projectId())));
+        List<RunStep> runSteps = runSteps(scenario.getSteps(), testCases);
+        for (int i = 0; i < runSteps.size(); i++) {
+            RunStep run = runSteps.get(i);
+            ScenarioStep step = run.step();
+            TestCaseResponse testCase = run.testCase();
+            if (testCase != null) {
+                projectIds.add(testCase.projectId());
+            }
+            steps.add(new ScenarioResponse.Step(i + 1, step.stepKey(), step.type(), step.name(), run.displayName(),
+                    step.condition(),
+                    testCase == null ? null : testCase.id(),
+                    testCase == null ? null : testCase.name(),
+                    testCase == null ? null : testCase.method(),
+                    testCase == null ? null : testCase.path(),
+                    testCase == null ? null : testCase.projectId(),
+                    testCase == null ? null : projectNames.get(testCase.projectId()),
+                    step.delayMs(), step.assignments(), run.outputs()));
         }
         List<ProjectRef> projects = projectIds.stream()
                 .map(pid -> new ProjectRef(pid, projectNames.get(pid)))
                 .toList();
-        List<TestCaseResponse> stepTests = scenarioSteps.stream().map(s -> testCases.get(s.testCaseId())).toList();
         return new ScenarioResponse(scenario.getId(), scenario.getName(), scenario.getDescription(), projects, steps,
                 // TreeMap: JSONB anahtar sırasını korumaz; ekrana hep ada göre sıralı gitsin.
-                new TreeMap<>(scenario.getDefaultVariables()), InputVariables.ofScenario(stepTests), dataset,
-                InputVariables.dataColumns(stepTests), scenario.getCreatedAt(), scenario.getUpdatedAt());
+                new TreeMap<>(scenario.getDefaultVariables()), inputVariables(runSteps), dataset,
+                dataColumns(runSteps), scenario.getCreatedAt(), scenario.getUpdatedAt());
     }
 
     private Scenario getScenario(Long id) {

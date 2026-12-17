@@ -483,7 +483,7 @@ class ScenarioControllerTests {
                  "headers": [{"name": "Authorization", "value": "Bearer {{steps.login.refreshToken}}"}]}
                 """);
         assertBadRequest(saveSteps("S", step(token, "login"), step(refresh, "r")),
-                "'refreshToken' değişkenini yanıttan çekmiyor. Çektikleri: accessToken");
+                "'refreshToken' değişkenini yanıttan çekmiyor. Çıktıları: httpStatus, accessToken");
         assertBadRequest(saveSteps("S", step(token, "login"), step(pay, "Login")), "Aynı adım anahtarı iki kez");
         assertBadRequest(saveSteps("S", step(token, "1login")), "anahtarı geçersiz");
         // Test setinde testler bağımsız: adım çıktısı kullanan test eklenemez.
@@ -509,7 +509,7 @@ class ScenarioControllerTests {
 
         // Yarıda "Tanımsız değişken" ile kalmak yerine çalıştırmadan önce 400.
         assertBadRequest(run(scenarioId, "{}"), "'login' adımının testi ('Token al') 'accessToken' değişkenini "
-                + "yanıttan çekmiyor; hiç değişken çekmiyor.");
+                + "yanıttan çekmiyor. Çıktıları: httpStatus.");
     }
 
     @Test

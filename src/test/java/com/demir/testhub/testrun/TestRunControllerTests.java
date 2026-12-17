@@ -263,6 +263,30 @@ class TestRunControllerTests {
                 """)).hasStatus(HttpStatus.BAD_REQUEST);
     }
 
+    // Yazarken canlı denetim: kaydetmeden, hesaplamadan yalnızca yazım. Hata da 200 ile döner.
+    @Test
+    void formulaCheckReportsSyntaxErrorsWithTheirPosition() {
+        MvcTestResult valid = checkFormula("{\"formula\": \"{{data.tip}} == 'EFT' && {{tanimsiz}} > 0\"}");
+        assertThat(valid).hasStatusOk();
+        assertThat(valid).bodyJson().extractingPath("$.valid").isEqualTo(true);
+        assertThat(valid).bodyJson().extractingPath("$.message").isNull();
+
+        MvcTestResult invalid = checkFormula("{\"formula\": \"{{bakiye}} = 5\"}");
+        assertThat(invalid).hasStatusOk();
+        assertThat(invalid).bodyJson().extractingPath("$.valid").isEqualTo(false);
+        assertThat(invalid).bodyJson().extractingPath("$.message").isEqualTo("12. karakterde: eşitlik için == yazın");
+        // Konum 0'dan sayılır (mesajdaki "12." 1'den).
+        assertThat(invalid).bodyJson().extractingPath("$.position").isEqualTo(11);
+
+        MvcTestResult empty = checkFormula("{}");
+        assertThat(empty).bodyJson().extractingPath("$.message").isEqualTo("Formül boş");
+        assertThat(empty).bodyJson().extractingPath("$.position").isNull();
+    }
+
+    private MvcTestResult checkFormula(String json) {
+        return mvc.post().uri("/api/expressions/check").contentType(MediaType.APPLICATION_JSON).content(json).exchange();
+    }
+
     @Test
     void undefinedVariableFailsWithoutSendingRequest() {
         long id = createTest("""

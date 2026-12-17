@@ -78,13 +78,16 @@ public final class VariableContext {
     /**
      * Bir başvurunun değeri; yoksa null.
      *
-     * @param environmentId başvuruyu kullanan adımın gittiği ortam ({{env.x}} ve {{secret.x}} oradan okunur)
+     * @param environmentId başvuruyu kullanan adımın gittiği ortam ({{env.x}} ve {{secret.x}} oradan okunur).
+     *                      null: ortamı olmayan bir yer (senaryoda koşul, "değişken ata" adımı); env/secret bulunmaz.
      */
     public TypedValue lookup(VariableRef ref, Long environmentId) {
         if (!ref.valid()) {
             return null;
         }
-        EnvironmentValues environment = environments.getOrDefault(environmentId, EnvironmentValues.EMPTY);
+        // Map.copyOf ile kurulan harita null anahtarla sorulunca hata verir; bu yüzden null ayrıca ele alınıyor.
+        EnvironmentValues environment = environmentId == null ? EnvironmentValues.EMPTY
+                : environments.getOrDefault(environmentId, EnvironmentValues.EMPTY);
         return switch (ref.kind()) {
             case PLAIN -> vars.get(ref.name());
             case DATA -> data.get(ref.name());

@@ -116,6 +116,21 @@ public class RunLimiter {
             return Instant.now().isAfter(deadline);
         }
 
+        /** Sınıra kalan süre; geçtiyse sıfır. */
+        public Duration remaining() {
+            Duration left = Duration.between(Instant.now(), deadline);
+            return left.isNegative() ? Duration.ZERO : left;
+        }
+
+        /**
+         * Bekleme adımı sınırı aşacaksa hiç beklenmez (sınıra kadar beklemek sonuç değiştirmez, yalnızca iş parçacığını
+         * boşa tutar). Ör. "Süre sınırı (10 dk) 30 sn beklemeye yetmiyor; kalan 3 adım çalıştırılmadı."
+         */
+        public String waitStopReason(Duration wait, int remaining, String unit) {
+            return "Süre sınırı (" + describe(limit) + ") " + describe(wait) + " beklemeye yetmiyor; kalan "
+                    + remaining + " " + unit + " çalıştırılmadı.";
+        }
+
         /** Ör. "Süre sınırı (10 dk) aşıldı; kalan 3 test çalıştırılmadı." */
         public String stopReason(int remaining, String unit) {
             return "Süre sınırı (" + describe(limit) + ") aşıldı; kalan " + remaining + " " + unit

@@ -183,6 +183,27 @@ class LimitsControllerTests {
     }
 
     @Test
+    void delayLongerThanTheTimeLeftStopsTheScenarioWithoutWaiting() {
+        long a = createTest("A", "/accounts");
+        // İlk adım bekleme: ilk adım her zaman başlar, ama 5 sn'lik bekleme 1 ms'lik sınıra sığmaz.
+        long scenarioId = create("scenarios", "{\"name\": \"Bekleyen-" + UUID.randomUUID() + "\", \"steps\": ["
+                + "{\"type\": \"DELAY\", \"delayMs\": 5000}, {\"testCaseId\": " + a + "}]}");
+
+        long started = System.nanoTime();
+        MvcTestResult result = run("scenarios", scenarioId);
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.passed").isEqualTo(false);
+        assertThat(result).bodyJson().extractingPath("$.steps[0].status").isEqualTo("SKIPPED");
+        assertThat(result).bodyJson().extractingPath("$.steps[1].status").isEqualTo("SKIPPED");
+        assertThat(result).bodyJson().extractingPath("$.stopReason")
+                .isEqualTo("Süre sınırı (1 ms) 5 sn beklemeye yetmiyor; kalan 2 adım çalıştırılmadı.");
+        // Hiç beklemedi: sınıra kadar uyumak sonucu değiştirmez, yalnızca iş parçacığını boşa tutar.
+        assertThat(elapsedMs).isLessThan(4000);
+    }
+
+    @Test
     void suiteStopsWhenTimeLimitIsExceeded() {
         long a = createTest("A", "/accounts");
         long b = createTest("B", "/accounts");

@@ -47,22 +47,53 @@ public record ScenarioRequest(
 
     public static final int MAX_STEPS = 50;
 
-    /** @param key adımın anahtarı ({{steps.key.x}}); boşsa testin adından üretilir */
+    /**
+     * Bir adım. Türe göre doldurulan alanlar (bkz. StepRules):
+     *   REQUEST       {"testCaseId": 4, "key": "login"}
+     *   DELAY         {"type": "DELAY", "delayMs": 2000}
+     *   SET_VARIABLE  {"type": "SET_VARIABLE", "key": "hesapla",
+     *                  "assignments": [{"name": "beklenen", "formula": "{{steps.once.bakiye}} - {{data.tutar}}"}]}
+     * Her türde isteğe bağlı: "name" (görünen ad) ve "condition" (formül; true değilse adım atlanır).
+     *
+     * @param type tür; gönderilmezse REQUEST (V20 öncesi istemciler)
+     * @param key  adımın anahtarı ({{steps.key.x}}); boşsa testin adından / adımın adından üretilir
+     */
     public record StepRequest(
 
-            @NotNull(message = "Adımda test seçilmeli")
+            StepType type,
+
             Long testCaseId,
 
             @Size(max = 64, message = "Adım anahtarı en fazla 64 karakter olabilir")
-            String key
+            String key,
+
+            @Size(max = 200, message = "Adım adı en fazla 200 karakter olabilir")
+            String name,
+
+            @Size(max = 1000, message = "Koşul en fazla 1000 karakter olabilir")
+            String condition,
+
+            Integer delayMs,
+
+            @Size(max = 20, message = "Bir adımda en fazla 20 değişken atanabilir")
+            List<@NotNull(message = "Atama boş olamaz") Assignment> assignments
     ) {
+
+        public StepRequest {
+            type = type == null ? StepType.REQUEST : type;
+        }
+
+        /** Test adımı, yalnızca test ve anahtar (kısa biçim ve testler için). */
+        public static StepRequest request(Long testCaseId, String key) {
+            return new StepRequest(StepType.REQUEST, testCaseId, key, null, null, null, null);
+        }
     }
 
     // "Compact constructor": record'un alanları atanmadan önce çalışır. Kısa biçim uzun biçime çevrilir; servis
     // hep "steps" ile çalışır. Eski istemciler defaultVariables göndermese de servis hep boş olmayan bir Map görsün.
     public ScenarioRequest {
         if ((steps == null || steps.isEmpty()) && testCaseIds != null) {
-            steps = testCaseIds.stream().map(id -> new StepRequest(id, null)).toList();
+            steps = testCaseIds.stream().map(id -> StepRequest.request(id, null)).toList();
         }
         steps = steps == null ? List.of() : steps;
         defaultVariables = defaultVariables == null ? Map.of() : defaultVariables;

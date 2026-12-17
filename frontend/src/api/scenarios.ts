@@ -6,18 +6,41 @@ import type { EnvironmentChoice } from './environments'
 import type { ProjectRef } from './projects'
 import type { TestRunResponse } from './testCases'
 
-// Senaryonun bir adımı: hangi projenin hangi testi, kaçıncı sırada. position 1'den başlar.
-// key: adımın anahtarı; sonraki adımlar bu adımın yanıttan çektiklerini {{steps.key.degisken}} ile kullanır.
+// Adımın türü (V20): test (HTTP isteği), bekleme ya da değişken atama.
+export type StepType = 'REQUEST' | 'DELAY' | 'SET_VARIABLE'
+
+// "Değişken ata" adımında bir atama: formülün sonucu bu ada yazılır.
+export type Assignment = { name: string; formula: string }
+
+// Senaryonun bir adımı. position 1'den başlar.
+// key: adımın anahtarı; sonraki adımlar bu adımın çıktılarını {{steps.key.ad}} ile kullanır.
+// Test alanları (testCaseId … projectName) yalnızca REQUEST'te dolu; delayMs yalnızca DELAY'de, assignments
+// yalnızca SET_VARIABLE'da.
 export type ScenarioStep = {
   position: number
   key: string
-  testCaseId: number
-  testCaseName: string
-  method: string
-  path: string
-  projectId: number
-  projectName: string
+  type: StepType
+  // Verilen görünen ad; verilmediyse null
+  name: string | null
+  // Ekranda gösterilecek ad: verilen ad, yoksa testin adı ya da "Bekle" / "Değişken ata"
+  displayName: string
+  // Koşul formülü; null: adım her zaman çalışır
+  condition: string | null
+  testCaseId: number | null
+  testCaseName: string | null
+  method: string | null
+  path: string | null
+  projectId: number | null
+  projectName: string | null
+  delayMs: number | null
+  assignments: Assignment[] | null
+  // Sonraki adımlara verdiği değerlerin adları: test adımında httpStatus ve yanıttan çektikleri,
+  // atama adımında atadıkları
+  outputs: string[]
 }
+
+// Bekleme adımının üst sınırı; backend StepRules.MAX_DELAY_MS ile aynı.
+export const MAX_DELAY_MS = 60_000
 
 export type Scenario = {
   id: number
@@ -39,8 +62,18 @@ export type Scenario = {
   updatedAt: string
 }
 
-// Kaydederken adımlar çalışma sırasıyla: test ve anahtar. Anahtar boşsa backend testin adından üretir.
-export type ScenarioStepRequest = { testCaseId: number; key: string }
+// Kaydederken adımlar çalışma sırasıyla. Anahtar boşsa backend testin / adımın adından üretir. Her tür yalnızca
+// kendi alanını kullanır (REQUEST: testCaseId, DELAY: delayMs, SET_VARIABLE: assignments). condition boşsa
+// (null) adım her zaman çalışır.
+export type ScenarioStepRequest = {
+  type: StepType
+  key: string
+  name: string | null
+  condition: string | null
+  testCaseId: number | null
+  delayMs: number | null
+  assignments: Assignment[] | null
+}
 
 export type ScenarioRequest = {
   name: string
@@ -51,19 +84,42 @@ export type ScenarioRequest = {
   datasetId: number | null
 }
 
-// SKIPPED: önceki bir adım kaldığı için bu adım hiç çalıştırılmadı (result null).
+// SKIPPED: adım hiç çalıştırılmadı (result null): önceki bir adım kaldı, süre sınırı doldu ya da adımın koşulu
+// sağlanmadı (message hangisi olduğunu söyler). Koşulla atlanan adım senaryoyu kaldırmaz.
 export type StepStatus = 'PASSED' | 'FAILED' | 'SKIPPED'
+
+// "Değişken ata" adımında bir atamanın sonucu. Değerler maskeli (sır adlı değişkende "****").
+export type AssignedVariable = {
+  name: string
+  formula: string
+  // Formülün değerleri yazılmış hali: "1000.00 - 150"
+  calculation: string
+  // Sonuç; hesaplanamadıysa null
+  value: string | null
+  error: string | null
+}
 
 export type ScenarioStepResult = {
   position: number
   // Adımın anahtarı; Faz 2 öncesi geçmiş kayıtlarında yok.
   key?: string | null
-  testCaseId: number
-  testCaseName: string
+  // Faz 3b öncesi kayıtlarda yok (hepsi test adımıydı).
+  type?: StepType | null
+  name?: string | null
+  testCaseId: number | null
+  testCaseName: string | null
   // Eski (çok projeli düzen öncesi) kayıtlarda yok; bu yüzden "?".
-  projectId?: number
-  projectName?: string
+  projectId?: number | null
+  projectName?: string | null
   status: StepStatus
+  // Koşul ve değerleri yazılmış hali ("{{data.tip}} == 'EFT' → FAST == 'EFT'"); koşulsuz adımda yok.
+  condition?: string | null
+  // Durumun açıklaması: "Koşul sağlanmadı…", "2000 ms beklendi.", hesap hatası…
+  message?: string | null
+  // Bekleme ve atama adımının süresi
+  durationMs?: number | null
+  // "Değişken ata" adımının atadıkları
+  variables?: AssignedVariable[] | null
   result: TestRunResponse | null
 }
 

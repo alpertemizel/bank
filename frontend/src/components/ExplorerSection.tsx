@@ -17,6 +17,7 @@ import RegressionSettings, { ignorePathsFromText } from './RegressionSettings'
 import KeyValueEditor from './KeyValueEditor'
 import VariableGuide from './VariableGuide'
 import ResponseViewer from './ResponseViewer'
+import { refsIn } from './runVariables'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
@@ -67,6 +68,16 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
     testCase?.headers ?? [{ name: 'Accept', value: 'application/json' }],
   )
   const [body, setBody] = useState(testCase?.body ?? '')
+  // İsteğin kullandığı değişkenler ({{data.tutar}}, {{steps.login.accessToken}}...): doğrulamaların ƒx kutusunda
+  // önerilir. Fonksiyonlar ve hatalı yazımlar önerilmez.
+  const requestVariables = [
+    ...new Set(
+      [...Object.values(pathParams), ...queryParams.map((q) => q.value), ...headers.map((h) => h.value), body]
+        .flatMap(refsIn)
+        .filter((r) => r.kind !== 'invalid' && r.kind !== 'fn' && r.kind !== 'legacy')
+        .map((r) => r.raw),
+    ),
+  ]
 
   // Test olarak kaydetme. savedTestId: bu formun bağlı olduğu kayıtlı test (varsa "Güncelle" onu değiştirir).
   const [savedTestId, setSavedTestId] = useState<number | null>(testCase?.id ?? null)
@@ -282,6 +293,7 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
             extractions={extractions}
             onAssertionsChange={setAssertions}
             onExtractionsChange={setExtractions}
+            variables={requestVariables}
           />
         </div>
         <div className="mb-4 border-t border-subtle pt-4">

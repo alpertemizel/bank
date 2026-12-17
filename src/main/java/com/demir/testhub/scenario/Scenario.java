@@ -43,7 +43,7 @@ public class Scenario {
     private String description;
 
     // @ElementCollection: ayrı bir entity yazmadan, bu senaryoya ait değerlerin listesini başka bir tabloda
-    // (scenario_step) tutar. Her satır: scenario_id + position + test_case_id + step_key (V19).
+    // (scenario_step) tutar. Her satır: scenario_id + position + adımın alanları (bkz. ScenarioStep; V19, V20).
     // @OrderColumn: listedeki sırayı "position" sütununa yazar (0, 1, 2...); okurken de o sırayla getirir.
     // Adımda test case nesnesi değil yalnızca id'si duruyor: senaryo paketi test'in içini bilmek zorunda değil,
     // çalıştırırken TestCaseService'ten alıyor.
@@ -100,9 +100,9 @@ public class Scenario {
         return Collections.unmodifiableList(steps);
     }
 
-    /** Adımların testleri, sırasıyla (aynı test birden çok kez geçebilir). */
+    /** Test adımlarının testleri, sırasıyla (aynı test birden çok kez geçebilir). Bekleme/atama adımları atlanır. */
     public List<Long> getTestCaseIds() {
-        return steps.stream().map(ScenarioStep::testCaseId).toList();
+        return steps.stream().filter(s -> s.type() == StepType.REQUEST).map(ScenarioStep::testCaseId).toList();
     }
 
     // Listeyi yenisiyle değiştirmek yerine içini güncelliyoruz: Hibernate'in takip ettiği liste nesnesi

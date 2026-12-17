@@ -66,12 +66,22 @@ public class TestRunner {
         this.regressionService = regressionService;
     }
 
+    /** Her yanıtın otomatik adım çıktısı: HTTP durum kodu, senaryoda {{steps.anahtar.httpStatus}} (sayı). */
+    public static final String HTTP_STATUS = "httpStatus";
+
     /**
-     * @param response  ekrana/API'ye dönecek maskeli sonuç
-     * @param extracted bu testin yanıttan çektiği değişkenler, türleriyle, MASKESİZ; yalnızca backend içinde.
-     *                  Senaryo bunları adımın anahtarıyla saklar ({{steps.login.accessToken}}).
+     * @param response ekrana/API'ye dönecek maskeli sonuç
+     * @param outputs  adım çıktıları, türleriyle, MASKESİZ; yalnızca backend içinde: httpStatus ve yanıttan
+     *                 çekilen değişkenler (aynı adla çekilen bir değişken httpStatus'un yerine geçer). İstek
+     *                 gönderilemediyse boş.
      */
-    public record Outcome(TestRunResponse response, Map<String, TypedValue> extracted) {
+    public record Outcome(TestRunResponse response, Map<String, TypedValue> outputs) {
+    }
+
+    /** Senaryo dışında (tek test, takım): adım anahtarı yok. */
+    public Outcome run(TestCaseResponse testCase, Environment environment, VariableContext context,
+                       boolean regressionCheck) {
+        return run(testCase, environment, context, regressionCheck, null);
     }
 
     /**
@@ -81,9 +91,12 @@ public class TestRunner {
      *                        (V18) her satırın girdisi farklı olduğundan yanıtlar da farklıdır; tek bir referans
      *                        yanıtla karşılaştırmak her satırda yanlış alarm verir, ilk satırın yanıtı da referans
      *                        olarak kaydedilirdi.
+     * @param stepKey         senaryo adımının anahtarı; null değilse çıktılar (outputs) bağlama
+     *                        {{steps.stepKey.ad}} olarak DOĞRULAMALARDAN ÖNCE yazılır: adımın kendi doğrulamaları
+     *                        da {{steps.stepKey.httpStatus}} gibi kendi çıktısını kullanabilsin.
      */
     public Outcome run(TestCaseResponse testCase, Environment environment, VariableContext context,
-                       boolean regressionCheck) {
+                       boolean regressionCheck, String stepKey) {
         Instant startedAt = Instant.now();
         // {{env.x}} ve {{secret.x}} bu testin gittiği ortamdan okunur.
         TemplateResolver.Lookup lookup = ref -> context.lookup(ref, environment.getId());
@@ -130,6 +143,12 @@ public class TestRunner {
                 extracted.put(extraction.variable(), actual.typed());
             }
         }
+        Map<String, TypedValue> outputs = new LinkedHashMap<>();
+        outputs.put(HTTP_STATUS, TypedValue.number(String.valueOf(execution.response().status())));
+        outputs.putAll(extracted);
+        if (stepKey != null) {
+            context.putStep(stepKey, outputs);
+        }
         SecretMasker masker = execution.masker().withSecrets(context.secretValues());
         List<ExtractionResult> extractionResults = new ArrayList<>();
         for (int i = 0; i < extractedValues.size(); i++) {
@@ -167,7 +186,7 @@ public class TestRunner {
         TestRunResponse response = new TestRunResponse(testCase.id(), testCase.projectId(), testCase.name(), environment.getId(),
                 environment.getName(), startedAt, passed, null, exchange, assertionResults, extractionResults,
                 regression, null);
-        return new Outcome(response, extracted);
+        return new Outcome(response, outputs);
     }
 
     private static AssertionResult evaluate(Assertion assertion, ResponseInspector inspector,
@@ -192,7 +211,7 @@ public class TestRunner {
                                                    TemplateResolver.Lookup lookup, SecretMasker masker) {
         // Formüldeki her değişken BİR KEZ okunur: ekranda gösterilen değer ile hesapta kullanılan aynı olsun.
         // {{fn.randomInt()}} gibi her okunuşta yeni değer üreten fonksiyonlarda bu önemli.
-        TemplateResolver.Lookup once = readOnce(lookup);
+        TemplateResolver.Lookup once = TemplateResolver.readOnce(lookup);
         Set<String> missing = new LinkedHashSet<>();
         String calculation = shorten(masker.maskText(TemplateResolver.resolveText(assertion.expected(), once, missing)));
         if (!missing.isEmpty()) {
@@ -217,17 +236,6 @@ public class TestRunner {
         return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(),
                 masker.maskText(expected), calculation, outcome.passed(), shorten(masker.maskText(outcome.actual())),
                 outcome.message());
-    }
-
-    /** Aynı başvuruyu ikinci kez sormaz, ilk cevabı (bulunamadıysa null'ı da) hatırlar. */
-    private static TemplateResolver.Lookup readOnce(TemplateResolver.Lookup lookup) {
-        Map<String, TypedValue> seen = new HashMap<>();
-        return ref -> {
-            if (!seen.containsKey(ref.raw())) {
-                seen.put(ref.raw(), lookup.find(ref));
-            }
-            return seen.get(ref.raw());
-        };
     }
 
     private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt, String error,

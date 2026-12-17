@@ -1,5 +1,7 @@
 package com.demir.testhub.variable;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 
@@ -33,6 +35,21 @@ public final class TemplateResolver {
     }
 
     private TemplateResolver() {
+    }
+
+    /**
+     * Aynı başvuruyu ikinci kez sormayan, ilk cevabı (bulunamadıysa null'ı da) hatırlayan bir Lookup. Formülü hem
+     * göstermek (değerleri yazılmış hali) hem hesaplamak gerektiğinde: iki iş de aynı değeri görsün.
+     * {{fn.randomInt()}} gibi her okunuşta yeni değer üreten fonksiyonlarda bu önemli.
+     */
+    public static Lookup readOnce(Lookup lookup) {
+        Map<String, TypedValue> seen = new HashMap<>();
+        return ref -> {
+            if (!seen.containsKey(ref.raw())) {
+                seen.put(ref.raw(), lookup.find(ref));
+            }
+            return seen.get(ref.raw());
+        };
     }
 
     public static String resolveText(String text, Lookup lookup, Set<String> missing) {

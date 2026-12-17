@@ -6,6 +6,7 @@ const SCOPES: [string, string][] = [
   ['{{env.currency}}', 'Seçilen ortamın değişkeni (Ortamlar → Değişkenler); DEV\'de bir değer, TEST\'te başka'],
   ['{{secret.testPassword}}', 'Ortamın gizli değişkeni: şifreli saklanır, sonuçlarda **** görünür'],
   ['{{steps.login.accessToken}}', 'Senaryoda "login" anahtarlı adımın yanıttan çektiği değer'],
+  ['{{steps.login.httpStatus}}', 'Senaryoda "login" adımının yanıt durum kodu (her test adımında otomatik)'],
   ['{{run.id}}  {{run.iteration}}  {{run.startedAt}}', 'Çalıştırmanın numarası, veri setinde kaçıncı satır, başlangıç anı'],
   ['{{fn.uuid()}}  {{fn.timestamp()}}  {{fn.isoTimestamp()}}', 'Yeni UUID, epoch milisaniye, ISO tarih-saat'],
   ['{{fn.randomInt(1, 100)}}  {{fn.randomDigits(10)}}  {{fn.randomString(8)}}', 'Rastgele sayı, rakam dizisi, harf-rakam'],

@@ -1,12 +1,14 @@
-import { CheckCircle2, ChevronDown, ChevronRight, MinusCircle, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronRight, GitBranch, MinusCircle, Timer, Variable, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { environmentsLabel } from '../api/environments'
 import {
   runCounts,
+  type AssignedVariable,
   type IterationResult,
   type ScenarioRunResponse,
   type ScenarioStepResult,
   type StepStatus,
+  type StepType,
 } from '../api/scenarios'
 import StepProject from './StepProject'
 import TestRunResult from './TestRunResult'
@@ -135,6 +137,8 @@ function dataSummary(data: Record<string, string>): string {
 }
 
 // Adım listesi: veri setsiz çalıştırmada doğrudan, veri setlide her iterasyonun içinde.
+// Satırda: durum, anahtar, ad, (test adımında) HTTP durumu ve süre, (varsa) durumun açıklaması ("Koşul
+// sağlanmadı…", "2000 ms beklendi.") ve koşul. Açılınca test adımında ayrıntılı sonuç, atama adımında atananlar.
 function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; fallbackProjectId?: number }) {
   // Başta ilk kalan adım açık gelsin: kullanıcı en çok onu merak eder.
   const firstFailed = steps.find((s) => s.status === 'FAILED')?.position ?? null
@@ -144,32 +148,52 @@ function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; f
     <ol className="flex list-none flex-col gap-2 ps-0">
       {steps.map((step) => {
         const open = openPosition === step.position
+        const hasDetail = step.result !== null || (step.variables?.length ?? 0) > 0
         return (
           <li key={step.position} className="rounded-md border border-subtle">
             <button
               type="button"
-              className="flex w-full items-center gap-3 px-3 py-2 text-start disabled:cursor-default"
+              className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-start disabled:cursor-default"
               onClick={() => setOpenPosition(open ? null : step.position)}
-              // Atlanan adımın sonucu yok; açılacak bir şey yok.
-              disabled={step.result === null}
-              aria-expanded={open}
+              // Atlanan ya da bekleme adımında açılacak bir şey yok.
+              disabled={!hasDetail}
+              aria-expanded={hasDetail ? open : undefined}
             >
               <StatusIcon status={step.status} />
               <span className="w-6 text-sm text-muted">{step.position}.</span>
               {/* Adım anahtarı ({{steps.anahtar.x}}); Faz 2 öncesi geçmiş kayıtlarında yok. */}
               {step.key && <code className="text-sm text-muted">{step.key}</code>}
-              <StepProject name={step.projectName} />
-              <span className={step.status === 'SKIPPED' ? 'text-muted' : 'font-semibold'}>{step.testCaseName}</span>
+              <StepTypeIcon type={step.type} />
+              <StepProject name={step.projectName ?? undefined} />
+              {/* name: Faz 3b'den önceki kayıtlarda yok; o kayıtlarda her adım bir testti. */}
+              <span className={step.status === 'SKIPPED' ? 'text-muted' : 'font-semibold'}>
+                {step.name ?? step.testCaseName}
+              </span>
               <span className="text-sm text-muted">{statusLabels[step.status]}</span>
               {step.result?.exchange && (
                 <span className="text-sm text-muted">
                   HTTP {step.result.exchange.status} · {step.result.exchange.durationMs} ms
                 </span>
               )}
-              {step.result !== null && (
+              {step.message && (
+                <span className={`text-sm ${step.status === 'FAILED' ? 'text-danger' : 'text-muted'}`}>{step.message}</span>
+              )}
+              {hasDetail && (
                 <span className="ms-auto text-muted">{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
               )}
+              {step.condition && (
+                // basis-full: koşul kendi satırında, satırın tüm genişliğinde.
+                <span className="ms-9 basis-full font-mono text-xs text-muted">
+                  <GitBranch size={12} className="me-1 inline" aria-label="Koşul" />
+                  {step.condition}
+                </span>
+              )}
             </button>
+            {open && step.variables && step.variables.length > 0 && (
+              <div className="px-3 pb-3">
+                <AssignedVariables variables={step.variables} />
+              </div>
+            )}
             {open && step.result && (
               <div className="px-3 pb-3">
                 <TestRunResult result={step.result} projectId={step.result.projectId ?? fallbackProjectId} />
@@ -179,5 +203,38 @@ function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; f
         )
       })}
     </ol>
+  )
+}
+
+// Test adımında simge yok (proje ve ad yeterli); bekleme ve atama adımları simgesiyle ayırt edilir.
+function StepTypeIcon({ type }: { type?: StepType | null }) {
+  if (type === 'DELAY') return <Timer size={14} className="text-muted" aria-label="Bekleme adımı" />
+  if (type === 'SET_VARIABLE') return <Variable size={14} className="text-muted" aria-label="Değişken atama adımı" />
+  return null
+}
+
+// "Değişken ata" adımının atadıkları: ad = formül → değerleri yazılmış hali = sonuç (ya da hata).
+function AssignedVariables({ variables }: { variables: AssignedVariable[] }) {
+  return (
+    <table className="table table-sm mb-0 text-sm">
+      <thead>
+        <tr>
+          <th scope="col" className="ps-0">Değişken</th>
+          <th scope="col">Formül</th>
+          <th scope="col">Hesap</th>
+          <th scope="col">Sonuç</th>
+        </tr>
+      </thead>
+      <tbody>
+        {variables.map((v) => (
+          <tr key={v.name}>
+            <td className="ps-0 font-mono">{v.name}</td>
+            <td className="font-mono text-muted">{v.formula}</td>
+            <td className="font-mono text-muted">{v.calculation}</td>
+            <td className={v.error ? 'text-danger' : 'font-mono font-semibold'}>{v.error ?? v.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }

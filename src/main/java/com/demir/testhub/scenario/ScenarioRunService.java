@@ -18,6 +18,7 @@ import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.Variables;
 import com.demir.testhub.testrun.MultiProjectRunRequest;
+import com.demir.testhub.testrun.TestRunResponse;
 import com.demir.testhub.testrun.TestRunner;
 import com.demir.testhub.variable.EnvironmentValues;
 import com.demir.testhub.variable.RunInfo;
@@ -41,6 +42,9 @@ import java.util.Map;
  * - {{steps.login.accessToken}}: "login" anahtarlı adımın çektiği; hangi adımdan geldiği açık (Faz 2, önerilen).
  * - {{accessToken}}: düz ad (eski yol); aynı adı çeken son adımın değeri.
  * Adı token/şifre gibi olan değişkenler ve ortamın gizli değerleri sonraki adımlarda da maskelenir.
+ *
+ * Adım türleri (V20, bkz. runSteps): test adımı, bekleme ve "değişken ata". Her adımın isteğe bağlı bir KOŞULU
+ * olabilir; koşul yanlışsa adım atlanır ama senaryo sürer (bilerek kurulmuş bir dal: "EFT ise bu adımı çalıştır").
  *
  * Bir adım kalırsa senaryo DURUR, kalan adımlar SKIPPED olur: adımlar birbirine bağımlı (ödeme oluşmadıysa
  * "ödemeyi onayla" anlamsız ve yanlış ödeme kimliğiyle istek atabilir). Birbirinden bağımsız testleri
@@ -219,7 +223,13 @@ public class ScenarioRunService {
     /**
      * Adımları sırayla çalıştırır. Bir adım kalınca ya da süre dolunca kalan adımlar SKIPPED olur.
      *
-     * @param context         bu çalıştırmanın (iterasyonun) bağlamı; adımlar çektiklerini buna ekler
+     * Her adımda önce KOŞUL (varsa): sağlanmazsa adım çalışmadan atlanır ama senaryo sürer (geçen sayılır);
+     * hesaplanamazsa (tanımsız değişken, sıfıra bölme...) adım kalır. Sonra türüne göre:
+     *   REQUEST       testi çalıştırır; çıktıları ({{steps.anahtar.httpStatus}}, çekilenler) TestRunner yazar
+     *   DELAY         bekler
+     *   SET_VARIABLE  formülleri hesaplar; sonuçlar {{ad}} ve {{steps.anahtar.ad}} olarak kullanılır
+     *
+     * @param context         bu çalıştırmanın (iterasyonun) bağlamı; adımlar çıktılarını buna ekler
      * @param regressionCheck veri setli iterasyonlarda false (bkz. TestRunner.run)
      */
     private StepsOutcome runSteps(List<RunStep> steps, Map<Long, ProjectEnvironment> environments,
@@ -230,32 +240,103 @@ public class ScenarioRunService {
         int passedSteps = 0;
         for (int i = 0; i < steps.size(); i++) {
             RunStep step = steps.get(i);
-            TestCaseResponse testCase = step.testCase();
-            ProjectEnvironment target = environments.get(testCase.projectId());
-            int position = i + 1;
+            StepView view = new StepView(step, i + 1, environments);
             // İlk adım her zaman çalışır; sonrakilerden önce süre sınırına bakılır.
             if (!stopped && i > 0 && deadline.isOver()) {
                 stopped = true;
                 stopReason = deadline.stopReason(steps.size() - i, "adım");
             }
             if (stopped) {
-                results.add(new StepResult(position, step.key(), testCase.id(), testCase.name(), target.projectId(),
-                        target.projectName(), StepStatus.SKIPPED, null));
+                results.add(view.result(StepStatus.SKIPPED, null, null, null, null, null));
                 continue;
             }
-            TestRunner.Outcome outcome = testRunner.run(testCase, target.environment(), context, regressionCheck);
-            // Sonraki adımlar bu adımın çektiklerini {{steps.anahtar.ad}} ile kullanabilir. (Düz adları
-            // TestRunner bağlama zaten ekledi: {{ad}}.)
-            context.putStep(step.key(), outcome.extracted());
-            boolean passed = outcome.response().passed();
-            if (passed) {
+
+            // 1. Koşul
+            String condition = null;
+            if (step.step().condition() != null) {
+                StepEvaluator.Condition check = StepEvaluator.condition(step.step().condition(), context);
+                condition = check.shown();
+                if (check.error() != null) {
+                    stopped = true;
+                    results.add(view.result(StepStatus.FAILED, condition, "Koşul hesaplanamadı: " + check.error(),
+                            null, null, null));
+                    continue;
+                }
+                if (!check.holds()) {
+                    passedSteps++;
+                    results.add(view.result(StepStatus.SKIPPED, condition, "Koşul sağlanmadı; adım çalıştırılmadı.",
+                            null, null, null));
+                    continue;
+                }
+            }
+
+            // 2. Adımın kendisi
+            StepResult result = switch (step.type()) {
+                case REQUEST -> {
+                    TestCaseResponse testCase = step.testCase();
+                    TestRunner.Outcome outcome = testRunner.run(testCase,
+                            environments.get(testCase.projectId()).environment(), context, regressionCheck, step.key());
+                    yield view.result(outcome.response().passed() ? StepStatus.PASSED : StepStatus.FAILED, condition,
+                            null, null, null, outcome.response());
+                }
+                case DELAY -> {
+                    Duration wait = Duration.ofMillis(step.step().delayMs());
+                    if (wait.compareTo(deadline.remaining()) > 0) {
+                        stopReason = deadline.waitStopReason(wait, steps.size() - i, "adım");
+                        yield view.result(StepStatus.SKIPPED, condition, null, null, null, null);
+                    }
+                    yield delay(view, condition, wait);
+                }
+                case SET_VARIABLE -> {
+                    Instant startedAt = Instant.now();
+                    StepEvaluator.Assigned assigned = StepEvaluator.assign(step.step().assignments(), context);
+                    context.putStep(step.key(), assigned.outputs());
+                    yield view.result(assigned.error() == null ? StepStatus.PASSED : StepStatus.FAILED, condition,
+                            assigned.error() == null ? null : "Formül hesaplanamadı: " + assigned.error(),
+                            Duration.between(startedAt, Instant.now()).toMillis(), assigned.variables(), null);
+                }
+            };
+            results.add(result);
+            if (result.status() == StepStatus.PASSED) {
                 passedSteps++;
             } else {
+                // Kalan adım ya da süre sınırına takılan bekleme: kalan adımlar çalışmaz.
                 stopped = true;
             }
-            results.add(new StepResult(position, step.key(), testCase.id(), testCase.name(), target.projectId(),
-                    target.projectName(), passed ? StepStatus.PASSED : StepStatus.FAILED, outcome.response()));
         }
         return new StepsOutcome(results, passedSteps, stopReason);
+    }
+
+    /**
+     * Bekleme adımı. Uygulama kapanırken iş parçacığı kesilirse (interrupt) bekleme yarıda biter ve adım kalır;
+     * "kesildi" bilgisi Thread'e geri yazılır ki üst katmanlar da kapanışı görsün.
+     */
+    private static StepResult delay(StepView view, String condition, Duration wait) {
+        Instant startedAt = Instant.now();
+        try {
+            Thread.sleep(wait);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return view.result(StepStatus.FAILED, condition, "Bekleme yarıda kesildi (uygulama kapanıyor olabilir).",
+                    Duration.between(startedAt, Instant.now()).toMillis(), null, null);
+        }
+        return view.result(StepStatus.PASSED, condition, wait.toMillis() + " ms beklendi.",
+                Duration.between(startedAt, Instant.now()).toMillis(), null, null);
+    }
+
+    /** Bir adımın sonuç satırının değişmeyen kısmı (numara, anahtar, ad, test ve proje); durum ve ayrıntı eklenir. */
+    private record StepView(RunStep step, int position, Map<Long, ProjectEnvironment> environments) {
+
+        StepResult result(StepStatus status, String condition, String message, Long durationMs,
+                          List<ScenarioRunResponse.AssignedVariable> variables, TestRunResponse result) {
+            TestCaseResponse testCase = step.testCase();
+            ProjectEnvironment target = testCase == null ? null : environments.get(testCase.projectId());
+            return new StepResult(position, step.key(), step.type(), step.displayName(),
+                    testCase == null ? null : testCase.id(),
+                    testCase == null ? null : testCase.name(),
+                    target == null ? null : target.projectId(),
+                    target == null ? null : target.projectName(),
+                    status, condition, message, durationMs, variables, result);
+        }
     }
 }

@@ -6,6 +6,8 @@ import type {
   Extraction,
   ExtractionSource,
 } from '../api/testCases'
+import FormulaInput from './FormulaInput'
+import { NAME_PATTERN } from './runVariables'
 
 // Ekranda görünen adlar. Record<A, B>: A'nın her değeri için bir B; biri eksik kalırsa derleme hatası.
 export const assertionTypeLabels: Record<AssertionType, string> = {
@@ -59,16 +61,37 @@ function canUseFormula(operator: AssertionOperator): boolean {
   return FORMULA_OPERATORS.includes(operator)
 }
 
+// ƒx kutusunun hazır örnekleri.
+const FORMULA_EXAMPLES = [
+  '{{steps.once.bakiye}} - {{data.tutar}}',
+  'round({{tutar}} * 1.18, 2)',
+  'max({{limit}}, 1000)',
+]
+
 type Props = {
   assertions: Assertion[]
   extractions: Extraction[]
   onAssertionsChange: (assertions: Assertion[]) => void
   onExtractionsChange: (extractions: Extraction[]) => void
+  // ƒx kutusunda önerilecek değişkenler ({{ }} olmadan): testin isteğinde kullandıkları. Yanıttan çekilenler
+  // buraya ayrıca eklenir.
+  variables?: string[]
 }
 
 // Test case'in beklenen sonuçları (doğrulamalar) ve yanıttan çekilecek değişkenler.
 // KeyValueEditor gibi "kontrollü bileşen": listeleri üst bileşen tutar, burası yalnızca düzenler.
-export default function AssertionsEditor({ assertions, extractions, onAssertionsChange, onExtractionsChange }: Props) {
+export default function AssertionsEditor({
+  assertions,
+  extractions,
+  onAssertionsChange,
+  onExtractionsChange,
+  variables = [],
+}: Props) {
+  // Önce yanıttan çekilenler (doğrulamada en çok bunlar kullanılır), sonra isteğin kullandıkları; tekrarsız.
+  const formulaVariables = [
+    ...new Set([...extractions.map((e) => e.variable.trim()).filter((v) => NAME_PATTERN.test(v)), ...variables]),
+  ]
+
   function updateAssertion(index: number, changes: Partial<Assertion>) {
     onAssertionsChange(
       assertions.map((assertion, i) => {
@@ -102,7 +125,7 @@ export default function AssertionsEditor({ assertions, extractions, onAssertions
         </p>
         <div className="flex flex-col gap-2">
           {assertions.map((assertion, index) => (
-            <div key={index} className="flex gap-2">
+            <div key={index} className="flex items-start gap-2">
               <select
                 className="form-select form-select-sm w-40 shrink-0"
                 value={assertion.type}
@@ -145,14 +168,24 @@ export default function AssertionsEditor({ assertions, extractions, onAssertions
                   ƒx
                 </button>
               )}
-              {needsExpected(assertion.operator) ? (
+              {needsExpected(assertion.operator) && assertion.formula ? (
+                // Formüller uzun olur: formül açıkken bu kutu hedef kutusunun iki katı yer alır (flex-[2]).
+                <FormulaInput
+                  className="flex-[2]"
+                  value={assertion.expected ?? ''}
+                  onChange={(expected) => updateAssertion(index, { expected })}
+                  variables={formulaVariables}
+                  examples={FORMULA_EXAMPLES}
+                  placeholder="{{steps.once.bakiye}} - {{data.tutar}}"
+                  ariaLabel="Beklenen değerin formülü"
+                />
+              ) : needsExpected(assertion.operator) ? (
                 <input
-                  // Formüller uzun olur: formül açıkken bu kutu hedef kutusunun iki katı yer alır (flex-[2]).
-                  className={`form-control form-control-sm min-w-0 font-mono ${assertion.formula ? 'flex-[2]' : 'flex-1'}`}
+                  className="form-control form-control-sm min-w-0 flex-1 font-mono"
                   value={assertion.expected ?? ''}
                   onChange={(e) => updateAssertion(index, { expected: e.target.value })}
-                  placeholder={assertion.formula ? '{{steps.once.bakiye}} - {{data.tutar}}' : 'beklenen'}
-                  aria-label={assertion.formula ? 'Beklenen değerin formülü' : 'Beklenen değer'}
+                  placeholder="beklenen"
+                  aria-label="Beklenen değer"
                 />
               ) : (
                 <span className="flex-1" />
