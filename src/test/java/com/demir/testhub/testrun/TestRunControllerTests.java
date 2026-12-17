@@ -188,6 +188,81 @@ class TestRunControllerTests {
         assertThat(receivedTrace.get()).matches("trace-[0-9a-f-]{36}");
     }
 
+    // Beklenen değer formülle hesaplanır (Faz 3): "ödeme sonrası bakiye = önceki − tutar − masraf" gibi.
+    @Test
+    void formulaComputesTheExpectedValueBeforeComparing() {
+        MvcTestResult saved = save("""
+                {"name": "Formül", "method": "GET", "path": "/payments/PAY-1",
+                 "assertions": [
+                   {"type": "JSON_PATH", "target": "$.amount", "operator": "EQUALS",
+                    "expected": "{{toplam}} - {{masraf}}", "formula": true},
+                   {"type": "JSON_PATH", "target": "$.amount", "operator": "LESS_THAN",
+                    "expected": "round({{toplam}} / 3, 2)", "formula": true},
+                   {"type": "JSON_PATH", "target": "$.amount", "operator": "EQUALS",
+                    "expected": "{{masraf}} / 0", "formula": true},
+                   {"type": "STATUS", "operator": "EQUALS", "expected": "200"}
+                 ]}
+                """);
+        assertThat(saved).hasStatus(HttpStatus.CREATED);
+        assertThat(saved).bodyJson().extractingPath("$.assertions[0].formula").isEqualTo(true);
+        assertThat(saved).bodyJson().extractingPath("$.assertions[3].formula").isEqualTo(false);
+        long id = Long.parseLong(saved.getResponse().getHeader("Location").replaceAll(".*/", ""));
+
+        MvcTestResult result = run(id, dev.getId(), "{\"toplam\": \"11\", \"masraf\": \"0.50\"}");
+
+        // 11 - 0.50 = 10.50; yanıttaki 10.5 ile sayı olarak eşit.
+        assertThat(result).bodyJson().extractingPath("$.assertions[0].passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.assertions[0].expected").isEqualTo("10.50");
+        assertThat(result).bodyJson().extractingPath("$.assertions[0].calculation").isEqualTo("11 - 0.50");
+        // round(11 / 3, 2) = 3.67; 10.5 bundan küçük değil.
+        assertThat(result).bodyJson().extractingPath("$.assertions[1].passed").isEqualTo(false);
+        assertThat(result).bodyJson().extractingPath("$.assertions[1].expected").isEqualTo("3.67");
+        assertThat(result).bodyJson().extractingPath("$.assertions[1].message").isEqualTo("Küçük değil");
+        // Hesaplanamayan formül testi durdurmaz, o doğrulama başarısız olur.
+        assertThat(result).bodyJson().extractingPath("$.assertions[2].passed").isEqualTo(false);
+        assertThat(result).bodyJson().extractingPath("$.assertions[2].expected").isNull();
+        assertThat(result).bodyJson().extractingPath("$.assertions[2].message").isEqualTo("Formül hesaplanamadı: Sıfıra bölme");
+        assertThat(result).bodyJson().extractingPath("$.assertions[3].passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.assertions[3].calculation").isNull();
+    }
+
+    @Test
+    void formulaWithASecretShowsItMasked() throws Exception {
+        long id = createTest("""
+                {"name": "Formülde sır", "method": "GET", "path": "/payments/PAY-1",
+                 "assertions": [{"type": "JSON_PATH", "target": "$.amount", "operator": "EQUALS",
+                                 "expected": "{{accessToken}} + 1", "formula": true}]}
+                """);
+
+        MvcTestResult result = run(id, dev.getId(), "{\"accessToken\": \"" + TOKEN + "\"}");
+
+        assertThat(result).bodyJson().extractingPath("$.assertions[0].calculation").isEqualTo("**** + 1");
+        assertThat(result).bodyJson().extractingPath("$.assertions[0].message").asString().contains("****");
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain(TOKEN);
+    }
+
+    @Test
+    void invalidFormulasAreRejectedOnSave() {
+        MvcTestResult syntax = save("""
+                {"name": "T", "method": "GET", "path": "/x",
+                 "assertions": [{"type": "JSON_PATH", "target": "$.a", "operator": "EQUALS",
+                                 "expected": "{{bakiye}} = 5", "formula": true}]}
+                """);
+        assertThat(syntax).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(syntax).bodyJson().extractingPath("$.detail").asString()
+                .isEqualTo("Formül hatası: 12. karakterde: eşitlik için == yazın");
+        assertThat(save("""
+                {"name": "T", "method": "GET", "path": "/x",
+                 "assertions": [{"type": "JSON_PATH", "target": "$.a", "operator": "CONTAINS",
+                                 "expected": "{{a}} + 1", "formula": true}]}
+                """)).hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(save("""
+                {"name": "T", "method": "GET", "path": "/x",
+                 "assertions": [{"type": "JSON_PATH", "target": "$.a", "operator": "EQUALS",
+                                 "expected": "{{foo.bar}} + 1", "formula": true}]}
+                """)).hasStatus(HttpStatus.BAD_REQUEST);
+    }
+
     @Test
     void undefinedVariableFailsWithoutSendingRequest() {
         long id = createTest("""

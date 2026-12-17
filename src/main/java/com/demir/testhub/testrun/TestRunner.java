@@ -8,6 +8,8 @@ import com.demir.testhub.execution.Execution;
 import com.demir.testhub.execution.RequestExecutor;
 import com.demir.testhub.execution.RequestSpec;
 import com.demir.testhub.execution.SecretMasker;
+import com.demir.testhub.expression.Expression;
+import com.demir.testhub.expression.ExpressionException;
 import com.demir.testhub.outbound.HttpHeader;
 import com.demir.testhub.outbound.QueryParam;
 import com.demir.testhub.regression.RegressionResult;
@@ -41,7 +43,8 @@ import java.util.Set;
  * 2. İsteği gönder (RequestExecutor: SSRF, kimlik bilgisi, süre/boyut sınırları).
  * 3. Yanıttan değişkenleri çek (türleriyle). Çekilenler bağlama eklenir ve sonuçla birlikte döner; senaryo
  *    sonraki adımlara aktarır.
- * 4. Doğrulamaları uygula (beklenen değerde {{degisken}} kullanılabilir, çekilenler dahil).
+ * 4. Doğrulamaları uygula (beklenen değerde {{degisken}} kullanılabilir, çekilenler dahil). Beklenen değer bir
+ *    formül de olabilir ({{once}} - {{tutar}}); önce hesaplanır, sonra karşılaştırılır (bkz. expression.Expression).
  * 5. Regresyon kontrolü açıksa yanıtı referans yanıtla karşılaştır (RegressionService).
  *
  * İstek gönderilemezse (izinsiz adres, bağlantı hatası, zaman aşımı) bu bir HTTP hatası değil,
@@ -169,16 +172,62 @@ public class TestRunner {
 
     private static AssertionResult evaluate(Assertion assertion, ResponseInspector inspector,
                                             TemplateResolver.Lookup lookup, SecretMasker masker) {
+        if (assertion.formula()) {
+            return evaluateFormula(assertion, inspector, lookup, masker);
+        }
         Set<String> missing = new LinkedHashSet<>();
         String expected = TemplateResolver.resolveText(assertion.expected(), lookup, missing);
         if (!missing.isEmpty()) {
             return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(),
-                    masker.maskText(expected), false, null, "Tanımsız değişken: " + String.join(", ", missing));
+                    masker.maskText(expected), null, false, null, "Tanımsız değişken: " + String.join(", ", missing));
         }
+        return compare(assertion, expected, null, inspector, masker);
+    }
+
+    /**
+     * Formüllü doğrulama: önce beklenen değer hesaplanır ({{once}} - {{tutar}} → 849.50), sonra yanıttaki değer
+     * onunla normal doğrulama gibi karşılaştırılır.
+     */
+    private static AssertionResult evaluateFormula(Assertion assertion, ResponseInspector inspector,
+                                                   TemplateResolver.Lookup lookup, SecretMasker masker) {
+        // Formüldeki her değişken BİR KEZ okunur: ekranda gösterilen değer ile hesapta kullanılan aynı olsun.
+        // {{fn.randomInt()}} gibi her okunuşta yeni değer üreten fonksiyonlarda bu önemli.
+        TemplateResolver.Lookup once = readOnce(lookup);
+        Set<String> missing = new LinkedHashSet<>();
+        String calculation = shorten(masker.maskText(TemplateResolver.resolveText(assertion.expected(), once, missing)));
+        if (!missing.isEmpty()) {
+            return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(), null,
+                    calculation, false, null, "Tanımsız değişken: " + String.join(", ", missing));
+        }
+        String expected;
+        try {
+            expected = Expression.parse(assertion.expected()).evaluate(once).text();
+        } catch (ExpressionException e) {
+            // Mesaj bir değeri içerebilir ("sayı olmalı, değer: 'abc'"); sır ise maskelensin. Önce maskele, sonra
+            // kısalt: yarıda kesilmiş bir sır maskeleyicinin aradığı metne uymazdı.
+            return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(), null,
+                    calculation, false, null, shorten(masker.maskText("Formül hesaplanamadı: " + e.getMessage())));
+        }
+        return compare(assertion, expected, calculation, inspector, masker);
+    }
+
+    private static AssertionResult compare(Assertion assertion, String expected, String calculation,
+                                           ResponseInspector inspector, SecretMasker masker) {
         AssertionEvaluator.Outcome outcome = AssertionEvaluator.evaluate(assertion, expected, inspector);
         return new AssertionResult(assertion.type(), assertion.target(), assertion.operator(),
-                masker.maskText(expected), outcome.passed(), shorten(masker.maskText(outcome.actual())),
+                masker.maskText(expected), calculation, outcome.passed(), shorten(masker.maskText(outcome.actual())),
                 outcome.message());
+    }
+
+    /** Aynı başvuruyu ikinci kez sormaz, ilk cevabı (bulunamadıysa null'ı da) hatırlar. */
+    private static TemplateResolver.Lookup readOnce(TemplateResolver.Lookup lookup) {
+        Map<String, TypedValue> seen = new HashMap<>();
+        return ref -> {
+            if (!seen.containsKey(ref.raw())) {
+                seen.put(ref.raw(), lookup.find(ref));
+            }
+            return seen.get(ref.raw());
+        };
     }
 
     private Outcome failed(TestCaseResponse testCase, Environment environment, Instant startedAt, String error,

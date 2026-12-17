@@ -18,11 +18,14 @@ export type AssertionOperator =
   | 'MATCHES'
 
 // Doğrulama: "yanıtta şu olmalı". target: HEADER'da başlık adı, JSON_PATH'te "$.data.status" gibi yol.
+// formula: true ise expected bir formüldür ("{{once}} - {{data.tutar}}"); beklenen değer çalıştırırken hesaplanır.
+// "?" isteğe bağlı alan demek: eski kayıtlarda ve formül kullanmayan doğrulamalarda olmayabilir.
 export type Assertion = {
   type: AssertionType
   target: string | null
   operator: AssertionOperator
   expected: string | null
+  formula?: boolean
 }
 
 export type ExtractionSource = 'JSON_PATH' | 'HEADER'
@@ -67,6 +70,9 @@ export type AssertionResult = Assertion & {
   passed: boolean
   actual: string | null
   message: string | null
+  // Yalnızca formülde: değişkenlerin yerine değerleri yazılmış hali, ör. "1000.00 - 150 - 0.50".
+  // expected o zaman hesaplanan sonuçtur ("849.50"). Eski kayıtlarda alan yok.
+  calculation?: string | null
 }
 
 export type ExtractionResult = Extraction & {

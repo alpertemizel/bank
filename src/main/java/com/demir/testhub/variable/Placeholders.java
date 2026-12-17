@@ -71,6 +71,20 @@ public final class Placeholders {
         return result.toString();
     }
 
+    /**
+     * Metinde bir konumda başlayan yer tutucu.
+     *
+     * @param end yer tutucunun bittiği yerin bir sonrası ("}}" dahil)
+     */
+    public record Match(VariableRef ref, int end) {
+    }
+
+    /** text'in from konumunda bir yer tutucu başlıyorsa onu, başlamıyorsa null döner. Formül ayrıştırıcısı kullanır. */
+    public static Match matchAt(String text, int from) {
+        Matcher matcher = PATTERN.matcher(text).region(from, text.length());
+        return matcher.lookingAt() ? new Match(VariableRef.parse(canonical(matcher.group(1))), matcher.end()) : null;
+    }
+
     /** Metnin TAMAMI tek bir yer tutucu mu ("{{data.amount}}")? Öyleyse başvurusu, değilse null. */
     static VariableRef whole(String text) {
         Matcher matcher = PATTERN.matcher(text);

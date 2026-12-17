@@ -1,6 +1,8 @@
 package com.demir.testhub.testcase;
 
 import com.demir.testhub.common.BadRequestException;
+import com.demir.testhub.expression.Expression;
+import com.demir.testhub.expression.ExpressionException;
 import com.jayway.jsonpath.InvalidPathException;
 import com.jayway.jsonpath.JsonPath;
 
@@ -35,6 +37,8 @@ final class AssertionRules {
     private static final Set<AssertionOperator> NUMERIC = EnumSet.of(EQUALS, NOT_EQUALS, LESS_THAN, GREATER_THAN);
     private static final Set<AssertionOperator> TEXT =
             EnumSet.of(EQUALS, NOT_EQUALS, CONTAINS, NOT_CONTAINS, EXISTS, NOT_EXISTS, MATCHES);
+    // Beklenen değeri formülle hesaplanabilen karşılaştırmalar.
+    private static final Set<AssertionOperator> FORMULA = EnumSet.of(EQUALS, NOT_EQUALS, LESS_THAN, GREATER_THAN);
 
     private AssertionRules() {
     }
@@ -77,6 +81,10 @@ final class AssertionRules {
             default -> target = null; // diğer türlerde hedef kullanılmıyor
         }
 
+        if (a.formula()) {
+            return new Assertion(a.type(), target, op, checkFormula(op, a.expected()), true);
+        }
+
         boolean needsExpected = op != EXISTS && op != NOT_EXISTS;
         String expected = needsExpected ? a.expected() : null;
         if (needsExpected) {
@@ -92,7 +100,26 @@ final class AssertionRules {
                 checkExpected(a.type(), op, expected);
             }
         }
-        return new Assertion(a.type(), target, op, expected);
+        return new Assertion(a.type(), target, op, expected, false);
+    }
+
+    /**
+     * Formüllü beklenen değer: yalnızca sayı/eşitlik karşılaştırmalarında anlamlı ("içerir" ya da regex'in
+     * beklenen değerini hesaplamak gerekmez). Formülün yazımı şimdi denetlenir; değeri çalıştırınca hesaplanır.
+     */
+    private static String checkFormula(AssertionOperator op, String formula) {
+        if (!FORMULA.contains(op)) {
+            throw new BadRequestException("Formül yalnızca =, ≠, < ve > karşılaştırmalarında kullanılabilir");
+        }
+        if (formula == null || formula.isBlank()) {
+            throw new BadRequestException("Formül boş olamaz");
+        }
+        try {
+            Expression.parse(formula);
+        } catch (ExpressionException e) {
+            throw new BadRequestException("Formül hatası: " + e.getMessage());
+        }
+        return formula.strip();
     }
 
     private static void checkExpected(AssertionType type, AssertionOperator op, String expected) {

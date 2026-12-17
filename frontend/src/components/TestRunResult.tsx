@@ -67,7 +67,15 @@ export default function TestRunResult({ result, projectId, runId }: Props) {
                     {assertionTypeLabels[a.type]}
                     {a.target && <code className="ms-1">{a.target}</code>} {operatorLabels[a.operator]}
                   </td>
-                  <td className="font-mono break-all">{a.expected}</td>
+                  <td className="font-mono break-all">
+                    {a.expected}
+                    {/* Formülde sonucun nereden geldiği: değişkenlerin yerine değerleri yazılmış hali. */}
+                    {a.calculation && (
+                      <div className="text-sm text-muted">
+                        <span className="font-serif italic">ƒx</span> {a.calculation}
+                      </div>
+                    )}
+                  </td>
                   <td className="font-mono break-all">
                     {a.actual}
                     {a.message && <div className="text-sm text-danger">{a.message}</div>}

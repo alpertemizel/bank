@@ -52,6 +52,13 @@ function needsExpected(operator: AssertionOperator): boolean {
   return operator !== 'EXISTS' && operator !== 'NOT_EXISTS'
 }
 
+// Beklenen değeri formülle hesaplanabilen karşılaştırmalar; backend'deki AssertionRules.FORMULA ile aynı.
+const FORMULA_OPERATORS: AssertionOperator[] = ['EQUALS', 'NOT_EQUALS', 'LESS_THAN', 'GREATER_THAN']
+
+function canUseFormula(operator: AssertionOperator): boolean {
+  return FORMULA_OPERATORS.includes(operator)
+}
+
 type Props = {
   assertions: Assertion[]
   extractions: Extraction[]
@@ -73,6 +80,7 @@ export default function AssertionsEditor({ assertions, extractions, onAssertions
         }
         if (!needsTarget(next.type)) next.target = null
         if (!needsExpected(next.operator)) next.expected = null
+        if (!canUseFormula(next.operator)) next.formula = false
         return next
       }),
     )
@@ -87,7 +95,10 @@ export default function AssertionsEditor({ assertions, extractions, onAssertions
       <div>
         <h3 className="mb-1 text-sm font-semibold">Doğrulamalar</h3>
         <p className="mb-2 text-xs text-muted">
-          Hepsi geçerse test başarılı sayılır. Beklenen değerde {'{{değişken}}'} kullanılabilir.
+          Hepsi geçerse test başarılı sayılır. Beklenen değerde {'{{değişken}}'} kullanılabilir.{' '}
+          <strong className="font-semibold">ƒx</strong> açıkken beklenen değer formülle hesaplanır, ör.{' '}
+          <code>{'{{steps.once.bakiye}} - {{data.tutar}}'}</code>. Formülde + − * / ( ), == != &lt; &gt; &amp;&amp; ||
+          ve round(x, 2), abs, min, max kullanılabilir.
         </p>
         <div className="flex flex-col gap-2">
           {assertions.map((assertion, index) => (
@@ -121,13 +132,27 @@ export default function AssertionsEditor({ assertions, extractions, onAssertions
                   <option key={op} value={op}>{operatorLabels[op]}</option>
                 ))}
               </select>
+              {canUseFormula(assertion.operator) && (
+                // aria-pressed: ekran okuyuculara bunun basılı/basılı değil durumu olan bir anahtar olduğunu söyler.
+                <button
+                  type="button"
+                  className={`btn btn-sm shrink-0 font-serif italic ${assertion.formula ? 'btn-primary' : 'btn-outline-neutral'}`}
+                  aria-pressed={assertion.formula === true}
+                  onClick={() => updateAssertion(index, { formula: !assertion.formula })}
+                  title="Formül: beklenen değeri hesapla"
+                  aria-label="Formül"
+                >
+                  ƒx
+                </button>
+              )}
               {needsExpected(assertion.operator) ? (
                 <input
-                  className="form-control form-control-sm min-w-0 flex-1 font-mono"
+                  // Formüller uzun olur: formül açıkken bu kutu hedef kutusunun iki katı yer alır (flex-[2]).
+                  className={`form-control form-control-sm min-w-0 font-mono ${assertion.formula ? 'flex-[2]' : 'flex-1'}`}
                   value={assertion.expected ?? ''}
                   onChange={(e) => updateAssertion(index, { expected: e.target.value })}
-                  placeholder="beklenen"
-                  aria-label="Beklenen değer"
+                  placeholder={assertion.formula ? '{{steps.once.bakiye}} - {{data.tutar}}' : 'beklenen'}
+                  aria-label={assertion.formula ? 'Beklenen değerin formülü' : 'Beklenen değer'}
                 />
               ) : (
                 <span className="flex-1" />
