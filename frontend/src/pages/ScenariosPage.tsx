@@ -20,6 +20,7 @@ import StepProject from '../components/StepProject'
 import { missingDefaults } from '../components/runVariables'
 import { progressText, useBackgroundRun } from '../components/useBackgroundRun'
 import { useWorkspace } from '../components/useWorkspace'
+import { useSession } from '../session/useSession'
 
 // "/scenarios": senaryolar listesi. Bir senaryo testleri sıraya dizip tek seferde çalıştırır; bir adımın yanıtından
 // çekilen değer (accessToken, paymentId...) sonraki adımlarda kullanılır, bir adım kalınca senaryo durur. Adımlar
@@ -29,6 +30,7 @@ import { useWorkspace } from '../components/useWorkspace'
 // Bu sayfa listeler, çalıştırır (arka planda, iptal edilebilir) ve son sonucu gösterir.
 export default function ScenariosPage() {
   const workspace = useWorkspace()
+  const { canAll, canAny } = useSession()
   const navigate = useNavigate()
   const [scenarios, setScenarios] = useState<Scenario[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -118,7 +120,7 @@ export default function ScenariosPage() {
         <div className="card-body p-5">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="card-title text-lg">Tüm senaryolar</h2>
-            {hasTests && (
+            {hasTests && canAny('EDIT') && (
               <Link to="/scenarios/yeni" className="btn btn-outline-primary btn-sm inline-flex items-center gap-1">
                 <Plus size={14} /> Yeni senaryo
               </Link>
@@ -215,7 +217,7 @@ export default function ScenariosPage() {
                           {background.live && runningId === scenario.id ? (
                             <RunningControls text={progressText(background.live)}
                               cancelRequested={background.live.cancelRequested} onCancel={() => void handleCancel()} />
-                          ) : (
+                          ) : canAll('RUN', scenario.projects.map((p) => p.id)) && (
                             <button
                               className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
                               onClick={() => void handleRun(scenario)}
@@ -226,11 +228,13 @@ export default function ScenariosPage() {
                             </button>
                           )}
                           <button className="btn btn-text-primary btn-sm" onClick={() => navigate(`/scenarios/${scenario.id}`)}>
-                            Düzenle
+                            {canAll('EDIT', scenario.projects.map((p) => p.id)) ? 'Düzenle' : 'Görüntüle'}
                           </button>
-                          <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(scenario)}>
-                            Sil
-                          </button>
+                          {canAll('EDIT', scenario.projects.map((p) => p.id)) && (
+                            <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(scenario)}>
+                              Sil
+                            </button>
+                          )}
                         </td>
                       </tr>
                     )

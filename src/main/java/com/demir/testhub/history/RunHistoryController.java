@@ -1,5 +1,9 @@
 package com.demir.testhub.history;
 
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
+import com.demir.testhub.access.SignedIn;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   POST /api/runs/42/cancel                    → 42 numaralı çalıştırmayı iptal et
  */
 @RestController
+@RequiresPermission(value = Permission.VIEW, on = AccessTarget.RUN)
 @RequestMapping("/api/runs")
 public class RunHistoryController {
 
@@ -36,6 +41,7 @@ public class RunHistoryController {
 
     // @RequestParam(required = false): adresteki ?kind=... verilmezse null gelir.
     // Geçersiz bir kind ya da status (ör. ?kind=FOO) Spring tarafından 400 ile reddedilir.
+    @SignedIn
     @GetMapping
     public RunPageResponse list(@RequestParam(required = false) Long projectId,
                                 @RequestParam(required = false) RunKind kind,
@@ -64,6 +70,7 @@ public class RunHistoryController {
      *
      * 404: kayıt yok. 409: çalıştırma zaten bitmiş ya da bu sunucuda çalışmıyor.
      */
+    @RequiresPermission(value = Permission.RUN, on = AccessTarget.RUN)
     @PostMapping("/{id}/cancel")
     public ResponseEntity<RunSummaryResponse> cancel(@PathVariable Long id) {
         return ResponseEntity.accepted().body(runHistoryService.cancel(id));

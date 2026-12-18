@@ -7,6 +7,9 @@ CI (sürekli entegrasyon): kod her değiştiğinde derleme ve testlerin otomatik
 node ci\testhub-run.mjs --suite "Regresyon" --env DEV --junit testhub-report.xml
 ```
 
+Önce bir erişim anahtarı gerekir: TestHub'da **Hesabım → CI erişim anahtarları**. Anahtarı `TESTHUB_TOKEN` ortam
+değişkeninde verin (GitLab: Settings → CI/CD → Variables, "Masked" ve "Protected" işaretli).
+
 Çıkış kodu CI işinin sonucunu belirler: `0` geçti, `1` testler kaldı, `2` çalıştırılamadı (yanlış ad, TestHub kapalı,
 süre doldu, iptal). Seçeneklerin tamamı [testhub-run.mjs](testhub-run.mjs) dosyasının başında.
 
@@ -37,5 +40,8 @@ request sayfasında görünür.
 
 - Sır içeren değişkeni `--var` ile vermeyin, komut satırı loglarda görünür. GitLab'da "masked" bir değişken tanımlayın:
   `TESTHUB_VAR_accessToken` → `{{accessToken}}`.
-- TestHub'da henüz kimlik doğrulama yok: adrese erişebilen herkes çalıştırma başlatabilir. Roller (RBAC) eklenene kadar
-  TestHub yalnızca iç ağdan, runner'ın bulunduğu ağdan erişilebilir olmalı.
+- Betik `Authorization: Bearer <anahtar>` gönderir. Anahtar, sahibinin görebildiği API'leri görür ve çalıştırır; hiçbir
+  tanımı, ortamı ya da kullanıcıyı değiştiremez. CI için yalnızca gereken API'lerde **Editör** olan ayrı bir kullanıcı
+  açın: kişi ayrılınca pipeline durmasın, denetim kaydında da ayrı görünsün (`ci-bot · gitlab`).
+- Anahtar en fazla 1 yıl geçerlidir; sızdığından şüphelenirseniz aynı sayfadan silin, hemen geçersiz olur.
+- Anahtar her istekte gider: TestHub'a runner'dan HTTPS ile erişin.

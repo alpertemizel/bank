@@ -10,7 +10,8 @@ api-regression:
   image: node:22-alpine
   variables:
     # Runner'ın erişebildiği TestHub adresi (GitLab > Settings > CI/CD > Variables'ta da tanımlanabilir).
-    TESTHUB_URL: "http://testhub.demir.local:8080"
+    TESTHUB_URL: "https://testhub.demir.local"
+    # TESTHUB_TOKEN buraya YAZILMAZ: GitLab > Settings > CI/CD > Variables'ta "Masked" olarak tanımlanır.
   script:
     - node ci/testhub-run.mjs --suite "Regresyon" --env TEST --junit testhub-report.xml --timeout 15
   # Betiğin süresinden uzun olmalı: önce betik süreyi doldurup çalıştırmayı iptal etsin.

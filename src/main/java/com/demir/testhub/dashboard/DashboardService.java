@@ -1,5 +1,8 @@
 package com.demir.testhub.dashboard;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.ProjectScope;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.dashboard.DashboardResponse.DayPoint;
@@ -61,9 +64,17 @@ public class DashboardService {
     // Yalnızca kalan testlerin tekrarı (partial, V27) çalıştırma sayılarına ve setin son durumuna girmez (aşağıdaki
     // "NOT partial"lar): 2 testin geçmesi 50 testlik setin geçtiği anlamına gelmez. Testlerin kendi sonuçlarına
     // (TEST_RESULTS) girer; düzelen test dashboard'da "geçiyor" görünür.
+    //
+    // Yetki: "visible" sütunu, kullanıcının çalıştırmanın dokunduğu API'lerin HEPSİNİ görüp göremediği. Çalıştırma
+    // sayılarına yalnızca bunlar girer (geçmiş listesiyle aynı kural). Testlerin kendi sonuçları ise test hangi
+    // API'ninse ona göre süzülür: PayHub'ı gören, PayHub testinin çok API'li bir senaryodaki sonucunu da görür.
     private static final String RUNS = """
             runs AS (
-                SELECT r.* FROM run_record r
+                SELECT r.*, (:all OR (EXISTS (SELECT 1 FROM run_record_project rp WHERE rp.run_id = r.id)
+                                      AND NOT EXISTS (SELECT 1 FROM run_record_project rp
+                                                      WHERE rp.run_id = r.id AND rp.project_id NOT IN (:visible))))
+                             AS visible
+                FROM run_record r
                 WHERE r.status = 'COMPLETED'
                   AND r.started_at >= :from AND r.started_at < :to
                   AND (:projectId IS NULL OR EXISTS (
@@ -115,16 +126,19 @@ public class DashboardService {
                      CROSS JOIN LATERAL jsonb_array_elements(i -> 'steps') s
                 WHERE r.kind = 'SCENARIO' AND jsonb_typeof(s -> 'result') = 'object'
             ), test_results AS (
-                SELECT * FROM all_test_results WHERE :projectId IS NULL OR project_id = :projectId
+                SELECT * FROM all_test_results
+                WHERE (:projectId IS NULL OR project_id = :projectId) AND (:all OR project_id IN (:visible))
             )
             """;
 
     private final JdbcClient jdbc;
     private final ProjectRepository projectRepository;
+    private final AccessService accessService;
 
-    public DashboardService(JdbcClient jdbc, ProjectRepository projectRepository) {
+    public DashboardService(JdbcClient jdbc, ProjectRepository projectRepository, AccessService accessService) {
         this.jdbc = jdbc;
         this.projectRepository = projectRepository;
+        this.accessService = accessService;
     }
 
     /**
@@ -140,15 +154,19 @@ public class DashboardService {
         if (projectId != null && !projectRepository.existsById(projectId)) {
             throw new NotFoundException("API bulunamadı: " + projectId);
         }
+        if (projectId != null) {
+            accessService.require(List.of(projectId), Permission.VIEW);
+        }
+        ProjectScope visible = accessService.visibleProjects();
         // Dönem, bugün dahil son "days" gün: 7 gün = bugün ve önceki 6 gün, gece yarısından başlayarak.
         LocalDate today = LocalDate.now(zone);
         LocalDate firstDay = today.minusDays(days - 1L);
         Instant from = firstDay.atStartOfDay(zone).toInstant();
         Instant to = today.plusDays(1).atStartOfDay(zone).toInstant();
-        Params params = new Params(projectId, utc(from), utc(to), zone.getId());
+        Params params = new Params(projectId, visible, utc(from), utc(to), zone.getId());
         // Önceki dönem: aynı uzunlukta, bu dönemin hemen öncesi (son 7 gün → ondan önceki 7 gün).
         Instant previousFrom = firstDay.minusDays(days).atStartOfDay(zone).toInstant();
-        Params previousParams = new Params(projectId, utc(previousFrom), utc(from), zone.getId());
+        Params previousParams = new Params(projectId, visible, utc(previousFrom), utc(from), zone.getId());
 
         return new DashboardResponse(projectId, days, from, zone.getId(), summary(params), testStatus(params),
                 previous(previousParams), daily(params, firstDay, today), targets(params));
@@ -170,11 +188,16 @@ public class DashboardService {
     }
 
     /** Her sorgu aynı parametreleri kullanır. Dönem [from, to): from dahil, to hariç. */
-    private record Params(Long projectId, OffsetDateTime from, OffsetDateTime to, String zone) {
+    private record Params(Long projectId, ProjectScope visible, OffsetDateTime from, OffsetDateTime to, String zone) {
 
         JdbcClient.StatementSpec bind(JdbcClient.StatementSpec spec) {
             // Tür açıkça BIGINT: değer null olunca PostgreSQL "IS NULL" karşılaştırmasında türü bilemezdi.
-            return spec.param("projectId", projectId, Types.BIGINT).param("from", from).param("to", to);
+            return bindProjects(spec).param("from", from).param("to", to);
+        }
+
+        JdbcClient.StatementSpec bindProjects(JdbcClient.StatementSpec spec) {
+            return spec.param("projectId", projectId, Types.BIGINT)
+                    .param("all", visible.all()).param("visible", visible.idsForQuery());
         }
     }
 
@@ -189,7 +212,7 @@ public class DashboardService {
         }
         Runs runs = p.bind(jdbc.sql("WITH " + RUNS + """
                         SELECT count(*) AS total, count(*) FILTER (WHERE passed) AS passed
-                        FROM runs WHERE NOT partial
+                        FROM runs WHERE NOT partial AND visible
                         """))
                 .query((rs, n) -> new Runs(rs.getLong("total"), rs.getLong("passed")))
                 .single();
@@ -216,7 +239,7 @@ public class DashboardService {
                         SELECT (started_at AT TIME ZONE :zone)::date AS day,
                                count(*) FILTER (WHERE passed) AS passed,
                                count(*) FILTER (WHERE NOT passed) AS failed
-                        FROM runs WHERE NOT partial GROUP BY day
+                        FROM runs WHERE NOT partial AND visible GROUP BY day
                         """))
                 .param("zone", p.zone())
                 .query(rs -> {
@@ -265,6 +288,7 @@ public class DashboardService {
                         FROM test_case tc
                         LEFT JOIN latest l ON l.test_case_id = tc.id
                         WHERE (:projectId IS NULL OR tc.project_id = :projectId)
+                          AND (:all OR tc.project_id IN (:visible))
                         """))
                 .query((rs, n) -> (Boolean) rs.getObject("passed", Boolean.class))
                 .list();
@@ -287,17 +311,23 @@ public class DashboardService {
         record Row(String kind, long id, String name, Long runId, Instant startedAt, Boolean passed,
                    Integer passedCount, Integer totalCount, boolean scheduled) {
         }
-        List<Row> rows = jdbc.sql("""
+        List<Row> rows = p.bindProjects(jdbc.sql("""
                         WITH targets AS (
                             SELECT 'SCENARIO' AS kind, s.id, s.name FROM scenario s
-                            WHERE :projectId IS NULL OR EXISTS (
+                            WHERE (:projectId IS NULL OR EXISTS (
                                 SELECT 1 FROM scenario_step st JOIN test_case tc ON tc.id = st.test_case_id
-                                WHERE st.scenario_id = s.id AND tc.project_id = :projectId)
+                                WHERE st.scenario_id = s.id AND tc.project_id = :projectId))
+                              AND (:all OR NOT EXISTS (
+                                SELECT 1 FROM scenario_step st JOIN test_case tc ON tc.id = st.test_case_id
+                                WHERE st.scenario_id = s.id AND tc.project_id NOT IN (:visible)))
                             UNION ALL
                             SELECT 'SUITE', t.id, t.name FROM test_suite t
-                            WHERE :projectId IS NULL OR EXISTS (
+                            WHERE (:projectId IS NULL OR EXISTS (
                                 SELECT 1 FROM test_suite_item i JOIN test_case tc ON tc.id = i.test_case_id
-                                WHERE i.suite_id = t.id AND tc.project_id = :projectId)
+                                WHERE i.suite_id = t.id AND tc.project_id = :projectId))
+                              AND (:all OR NOT EXISTS (
+                                SELECT 1 FROM test_suite_item i JOIN test_case tc ON tc.id = i.test_case_id
+                                WHERE i.suite_id = t.id AND tc.project_id NOT IN (:visible)))
                         ), recent AS (
                             SELECT r.kind, r.target_id, r.id, r.started_at, r.passed, r.passed_count, r.total_count,
                                    r.triggered_by,
@@ -305,14 +335,15 @@ public class DashboardService {
                                                       ORDER BY r.started_at DESC, r.id DESC) AS rn
                             FROM run_record r WHERE r.kind IN ('SCENARIO', 'SUITE') AND r.status = 'COMPLETED'
                               AND NOT r.partial
+                              AND (:all OR NOT EXISTS (SELECT 1 FROM run_record_project rp
+                                                       WHERE rp.run_id = r.id AND rp.project_id NOT IN (:visible)))
                         )
                         SELECT t.kind, t.id, t.name, r.id AS run_id, r.started_at, r.passed,
                                r.passed_count, r.total_count, r.triggered_by
                         FROM targets t
                         LEFT JOIN recent r ON r.kind = t.kind AND r.target_id = t.id AND r.rn <= :recentLimit
                         ORDER BY t.kind, t.id, r.rn
-                        """)
-                .param("projectId", p.projectId(), Types.BIGINT)
+                        """))
                 .param("recentLimit", RECENT_LIMIT)
                 .query((rs, n) -> new Row(rs.getString("kind"), rs.getLong("id"), rs.getString("name"),
                         (Long) rs.getObject("run_id", Long.class), instant(rs, "started_at"),
@@ -326,7 +357,7 @@ public class DashboardService {
         Map<String, long[]> period = new HashMap<>();
         p.bind(jdbc.sql("WITH " + RUNS + """
                         SELECT kind, target_id, count(*) AS runs, count(*) FILTER (WHERE passed) AS passed
-                        FROM runs WHERE kind IN ('SCENARIO', 'SUITE') AND NOT partial
+                        FROM runs WHERE kind IN ('SCENARIO', 'SUITE') AND NOT partial AND visible
                         GROUP BY kind, target_id
                         """))
                 .query(rs -> {

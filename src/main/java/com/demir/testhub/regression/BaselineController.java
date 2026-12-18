@@ -1,5 +1,7 @@
 package com.demir.testhub.regression;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +24,7 @@ import java.util.List;
  * yanıtı kendiliğinden referans olur.
  */
 @RestController
+@RequiresPermission(Permission.EDIT)
 @RequestMapping("/api/projects/{projectId}/test-cases/{testCaseId}/baselines")
 public class BaselineController {
 
@@ -35,6 +38,7 @@ public class BaselineController {
         this.regressionService = regressionService;
     }
 
+    @RequiresPermission(Permission.VIEW)
     @GetMapping
     public List<BaselineResponse> list(@PathVariable Long projectId, @PathVariable Long testCaseId) {
         return regressionService.list(projectId, testCaseId);

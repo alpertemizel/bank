@@ -1,5 +1,8 @@
 package com.demir.testhub.scenario;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.ProjectScope;
 import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
@@ -62,14 +65,17 @@ public class ScenarioService {
     private final DatasetService datasetService;
     private final ProjectNames projectNames;
     private final AuditService auditService;
+    private final AccessService accessService;
 
     public ScenarioService(ScenarioRepository scenarioRepository, TestCaseService testCaseService,
-                           DatasetService datasetService, ProjectNames projectNames, AuditService auditService) {
+                           DatasetService datasetService, ProjectNames projectNames, AuditService auditService,
+                           AccessService accessService) {
         this.scenarioRepository = scenarioRepository;
         this.testCaseService = testCaseService;
         this.datasetService = datasetService;
         this.projectNames = projectNames;
         this.auditService = auditService;
+        this.accessService = accessService;
     }
 
     /**
@@ -201,8 +207,10 @@ public class ScenarioService {
         }
     }
 
+    /** Yalnızca kullanıcının, dokunduğu TÜM API'leri görebildiği senaryolar. */
     @Transactional(readOnly = true)
     public List<ScenarioResponse> findAll() {
+        ProjectScope visible = accessService.visibleProjects();
         List<Scenario> scenarios = scenarioRepository.findAllByOrderByName();
         // Tüm senaryoların testlerini TEK sorguda getir; her senaryo için ayrı sorgu atmayalım ("N+1" sorunu).
         var allIds = new HashSet<Long>();
@@ -214,6 +222,7 @@ public class ScenarioService {
                 scenarios.stream().map(Scenario::getDatasetId).filter(Objects::nonNull).distinct().toList());
         return scenarios.stream()
                 .map(s -> toResponse(s, testCases, names, s.getDatasetId() == null ? null : datasets.get(s.getDatasetId())))
+                .filter(s -> visible.covers(s.projects().stream().map(ProjectRef::id).toList()))
                 .toList();
     }
 
@@ -305,6 +314,10 @@ public class ScenarioService {
                 throw new NotFoundException("Test bulunamadı: " + testCaseId);
             }
         }
+        // Adresteki senaryonun yetkisini AccessInterceptor denetledi; burada YENİ adımların API'leri. Yoksa biri,
+        // yetkisi olmayan bir API'nin testini kendi senaryosuna ekleyip çalıştırabilirdi.
+        accessService.require(testCases.values().stream().map(TestCaseResponse::projectId).distinct().toList(),
+                Permission.EDIT);
         List<ScenarioStep> steps = withKeys(requested, testCases);
         List<RunStep> runSteps = runSteps(steps, testCases);
         checkInputs(runSteps);

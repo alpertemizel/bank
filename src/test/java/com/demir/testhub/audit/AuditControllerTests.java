@@ -1,5 +1,6 @@
 package com.demir.testhub.audit;
 
+import com.demir.testhub.TestUsers;
 import com.demir.testhub.TestcontainersConfiguration;
 import com.demir.testhub.project.ProjectRepository;
 import com.sun.net.httpserver.HttpServer;
@@ -104,7 +105,7 @@ class AuditControllerTests {
                 .isEqualTo("Adres: http://127.0.0.1:1 → http://127.0.0.1:2");
         assertThat(list).bodyJson().extractingPath("$.items[2].action").isEqualTo("CREATE");
         assertThat(list).bodyJson().extractingPath("$.items[3].targetType").isEqualTo("PROJECT");
-        assertThat(list).bodyJson().extractingPath("$.items[3].actor").isEqualTo(CurrentActor.ANONYMOUS);
+        assertThat(list).bodyJson().extractingPath("$.items[3].actor").isEqualTo(TestUsers.ADMIN);
     }
 
     @Test

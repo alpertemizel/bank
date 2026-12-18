@@ -9,15 +9,18 @@ import { listTestCases, type TestCase } from '../api/testCases'
 import ApiSpecsSection from '../components/ApiSpecsSection'
 import EnvironmentsSection from '../components/EnvironmentsSection'
 import ExplorerSection, { type ExplorerSeed } from '../components/ExplorerSection'
+import MembersSection from '../components/MembersSection'
 import TestCasesSection from '../components/TestCasesSection'
+import { useSession } from '../session/useSession'
 
 // Projenin sekmeleri. key adreste görünür: /projects/3/explorer. Sekme adreste olunca sayfa yenilense de
-// aynı sekme açılır ve bir sekmeye doğrudan link verilebilir.
+// aynı sekme açılır ve bir sekmeye doğrudan link verilebilir. needs: sekmeyi görmek için gereken yetki.
 const tabs = [
-  { key: 'ortamlar', label: 'Ortamlar' },
-  { key: 'api', label: 'API tanımı' },
-  { key: 'explorer', label: 'API Explorer' },
-  { key: 'testler', label: 'Testler' },
+  { key: 'ortamlar', label: 'Ortamlar', needs: 'VIEW' },
+  { key: 'api', label: 'API tanımı', needs: 'VIEW' },
+  { key: 'explorer', label: 'API Explorer', needs: 'EDIT' },
+  { key: 'testler', label: 'Testler', needs: 'VIEW' },
+  { key: 'uyeler', label: 'Üyeler', needs: 'MANAGE' },
 ] as const
 
 // "as const" sayesinde TabKey yalnızca bu dört metinden biri olabilir ('ortamlar' | 'api' | ...).
@@ -31,8 +34,10 @@ export default function ProjectDetailPage() {
   // Adresten gelen her şey metindir (string); Number(...) ile sayıya çeviriyoruz.
   const { projectId: projectIdParam, tab: tabParam } = useParams()
   const projectId = Number(projectIdParam)
-  // Tanımsız ya da bilinmeyen sekme → ilk sekme.
-  const tab: TabKey = tabs.find((t) => t.key === tabParam)?.key ?? 'ortamlar'
+  const { can } = useSession()
+  const visibleTabs = tabs.filter((t) => can(t.needs, projectId))
+  // Tanımsız, bilinmeyen ya da yetki yetmeyen sekme → ilk sekme.
+  const tab: TabKey = visibleTabs.find((t) => t.key === tabParam)?.key ?? 'ortamlar'
   const navigate = useNavigate()
 
   const [project, setProject] = useState<Project | null>(null)
@@ -116,7 +121,7 @@ export default function ProjectDetailPage() {
 
       {/* Sekmeler birer link: tıklanınca adres değişir, sayfa yeniden yüklenmez. */}
       <nav className="nav nav-underline mt-6 mb-6 border-b border-subtle" aria-label="API bölümleri">
-        {tabs.map((t) => (
+        {visibleTabs.map((t) => (
           <NavLink
             key={t.key}
             to={`/projects/${projectId}/${t.key}`}
@@ -141,7 +146,7 @@ export default function ProjectDetailPage() {
         <ApiSpecsSection projectId={projectId} onTryEndpoint={(endpoint: ApiEndpoint) => openInExplorer({ endpoint })} />
       </div>
 
-      <div hidden={tab !== 'explorer'}>
+      {can('EDIT', projectId) && <div hidden={tab !== 'explorer'}>
         <ExplorerSection
           key={explorerSeed.version}
           projectId={projectId}
@@ -150,7 +155,9 @@ export default function ProjectDetailPage() {
           // Hata olursa sessizce geç: kayıt zaten başarılı, liste bir sonraki açılışta güncellenir.
           onTestCaseSaved={() => void refreshTestCases().catch(() => {})}
         />
-      </div>
+      </div>}
+
+      {tab === 'uyeler' && <MembersSection key={projectId} projectId={projectId} />}
 
       <div hidden={tab !== 'testler'}>
         <TestCasesSection

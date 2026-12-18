@@ -1,5 +1,7 @@
 package com.demir.testhub.environment;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
  * GET yok: kimlik bilgisinin maskeli özeti zaten ortam yanıtında (EnvironmentResponse.credential) var.
  */
 @RestController
+@RequiresPermission(Permission.MANAGE)
 @RequestMapping("/api/projects/{projectId}/environments/{environmentId}/credential")
 public class EnvironmentCredentialController {
 

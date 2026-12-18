@@ -12,6 +12,16 @@ export class ApiError extends Error {
   }
 }
 
+// Oturum süresi dolunca (401) yayınlanan olay; SessionGate dinler ve giriş ekranını gösterir.
+export const UNAUTHORIZED_EVENT = 'testhub:unauthorized'
+
+// CSRF önlemi: backend'in verdiği XSRF-TOKEN çerezini okuyup başlıkta geri göndeririz. Başka bir site bizim
+// çerezimizi okuyamadığı için bu başlığı ekleyemez; backend başlıksız yazma isteklerini reddeder (SecurityConfig).
+function csrfHeader(): Record<string, string> {
+  const token = document.cookie.split('; ').find((c) => c.startsWith('XSRF-TOKEN='))?.slice('XSRF-TOKEN='.length)
+  return token === undefined ? {} : { 'X-XSRF-TOKEN': decodeURIComponent(token) }
+}
+
 // async/await: fetch sonucu hemen gelmez (ağ isteği). "await", sonuç gelene kadar bekler;
 // "async" fonksiyon da sonucu bir Promise (ileride gelecek değer) olarak döner.
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -20,12 +30,17 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = init?.body instanceof FormData
   const response = await fetch(path, {
     ...init,
-    headers: isFormData ? init?.headers : { 'Content-Type': 'application/json', ...init?.headers },
+    headers: {
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...csrfHeader(),
+      ...(init?.headers as Record<string, string> | undefined),
+    },
   })
 
   if (!response.ok) {
     // Hata gövdesi her zaman JSON olmayabilir (ör. backend kapalıysa proxy 502 döner).
     const problem = await response.json().catch(() => null)
+    if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     throw new ApiError(response.status, problem?.detail ?? `İstek başarısız oldu (HTTP ${response.status})`)
   }
 

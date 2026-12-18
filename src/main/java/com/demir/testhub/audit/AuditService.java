@@ -1,6 +1,9 @@
 package com.demir.testhub.audit;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.Permission;
 import com.demir.testhub.common.BadRequestException;
+import com.demir.testhub.common.ForbiddenException;
 import com.demir.testhub.execution.CardDataMasker;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -10,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
  * Denetim kaydı: yazma ve okuma.
@@ -32,10 +36,13 @@ public class AuditService {
 
     private final AuditEventRepository auditEventRepository;
     private final CurrentActor currentActor;
+    private final AccessService accessService;
 
-    public AuditService(AuditEventRepository auditEventRepository, CurrentActor currentActor) {
+    public AuditService(AuditEventRepository auditEventRepository, CurrentActor currentActor,
+                        AccessService accessService) {
         this.auditEventRepository = auditEventRepository;
         this.currentActor = currentActor;
+        this.accessService = accessService;
     }
 
     /**
@@ -59,6 +66,13 @@ public class AuditService {
         save(CurrentActor.SYSTEM, projectId, action, targetType, targetId, targetName, details);
     }
 
+    /** Giriş anında: oturum henüz yok, işlemi yapanın adı elle verilir. */
+    @Transactional
+    public void recordAs(String actor, AuditAction action, AuditTargetType targetType, Long targetId,
+                         String targetName, String details) {
+        save(actor, null, action, targetType, targetId, targetName, details);
+    }
+
     private void save(String actor, Long projectId, AuditAction action, AuditTargetType targetType, Long targetId,
                       String targetName, String details) {
         auditEventRepository.save(new AuditEvent(Instant.now(), actor, projectId, action, targetType,
@@ -67,9 +81,18 @@ public class AuditService {
                 truncate(CardDataMasker.mask(details), MAX_DETAILS_LENGTH)));
     }
 
-    /** @param projectId null: tüm projeler (silinmiş olanlar dahil) */
+    /**
+     * @param projectId null: tüm projeler (silinmiş olanlar dahil); yalnızca sistem yöneticisi. Verilirse o API'nin
+     *                  yöneticisi de görebilir.
+     */
     @Transactional(readOnly = true)
     public AuditPageResponse list(Long projectId, int page, int size) {
+        if (projectId != null) {
+            accessService.require(List.of(projectId), Permission.MANAGE);
+        } else if (!accessService.user().admin()) {
+            throw new ForbiddenException("Tüm denetim kaydını yalnızca sistem yöneticisi görebilir. "
+                    + "Yöneticisi olduğunuz API'yi seçin.");
+        }
         if (page < 0) {
             throw new BadRequestException("Sayfa numarası 0 ya da daha büyük olmalı");
         }

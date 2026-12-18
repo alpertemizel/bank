@@ -1,5 +1,8 @@
 package com.demir.testhub.report;
 
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -17,6 +20,7 @@ import java.nio.charset.StandardCharsets;
  * 404: kayıt yok. 409: çalıştırma hâlâ sürüyor.
  */
 @RestController
+@RequiresPermission(value = Permission.VIEW, on = AccessTarget.RUN)
 public class JUnitReportController {
 
     private final JUnitReportService reportService;

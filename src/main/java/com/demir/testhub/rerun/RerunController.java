@@ -1,5 +1,8 @@
 package com.demir.testhub.rerun;
 
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import com.demir.testhub.history.RunStartedResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 429: aynı anda çalıştırma sınırı dolu.
  */
 @RestController
+@RequiresPermission(value = Permission.RUN, on = AccessTarget.RUN)
 public class RerunController {
 
     private final RerunService rerunService;

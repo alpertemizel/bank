@@ -1,5 +1,7 @@
 package com.demir.testhub.project;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.ProjectScope;
 import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
@@ -26,16 +28,21 @@ public class ProjectService {
 
     private final ProjectRepository projectRepository;
     private final AuditService auditService;
+    private final AccessService accessService;
 
     // Constructor injection: Spring, ProjectRepository nesnesini buraya kendisi verir.
-    public ProjectService(ProjectRepository projectRepository, AuditService auditService) {
+    public ProjectService(ProjectRepository projectRepository, AuditService auditService, AccessService accessService) {
         this.projectRepository = projectRepository;
         this.auditService = auditService;
+        this.accessService = accessService;
     }
 
+    /** Yalnızca kullanıcının rolü olan API'ler. */
     @Transactional(readOnly = true)
     public List<ProjectResponse> findAll() {
+        ProjectScope visible = accessService.visibleProjects();
         return projectRepository.findAll(Sort.by("name")).stream()
+                .filter(p -> visible.covers(List.of(p.getId())))
                 .map(ProjectResponse::from)
                 .toList();
     }

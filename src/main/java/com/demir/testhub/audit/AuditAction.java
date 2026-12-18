@@ -17,5 +17,10 @@ public enum AuditAction {
     /** API Explorer'dan elle istek gönderme */
     SEND,
     /** Saklama süresi dolan kayıtların otomatik silinmesi (uygulamanın kendisi yapar) */
-    PURGE
+    PURGE,
+    /** Giriş; hatalı denemeler de yazılır */
+    LOGIN,
+    LOGIN_FAILED,
+    /** Kendi şifresini değiştirme ya da yöneticinin sıfırlaması */
+    PASSWORD_CHANGE
 }

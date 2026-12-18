@@ -1,10 +1,13 @@
-import { Menu, Moon, ShieldCheck, Sun } from 'lucide-react'
+import { LogOut, Menu, Moon, ShieldCheck, Sun, UserRound } from 'lucide-react'
+import { Link } from 'react-router'
+import { useSession } from '../session/useSession'
 import { useTheme } from './useTheme'
 
-// Üst çubuk. Şablondaki topbar.hbs'nin sadeleştirilmiş hali: arama, bildirim ve kullanıcı menüsü
-// henüz bizde olmadığı için çıkarıldı. Bunlar giriş (login) gibi özellikler gelince eklenir.
+// Üst çubuk. Şablondaki topbar.hbs'nin sadeleştirilmiş hali: arama ve bildirim bizde olmadığı için çıkarıldı.
+// Sağda tema düğmesi, giriş yapan kullanıcı (Hesabım sayfasına gider) ve çıkış.
 export default function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
   const { theme, toggleTheme } = useTheme()
+  const { user, signOut } = useSession()
 
   return (
     <header className="sticky top-0 z-10 bg-muted dark:bg-default">
@@ -27,6 +30,14 @@ export default function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
             aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
           >
             {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+          </button>
+          <Link to="/account" className="btn btn-text-neutral inline-flex items-center gap-2" title="Hesabım">
+            <UserRound size={18} /> <span className="max-w-40 truncate">{user.displayName}</span>
+          </Link>
+          {/* Çıkış isteği başarısız olursa (ör. backend kapalı) oturum zaten kullanılamaz; sayfayı yenilemek yeter. */}
+          <button type="button" className="btn btn-circle btn-text-neutral" aria-label="Çıkış yap" title="Çıkış yap"
+            onClick={() => void signOut().catch(() => window.location.reload())}>
+            <LogOut size={18} />
           </button>
         </div>
       </div>

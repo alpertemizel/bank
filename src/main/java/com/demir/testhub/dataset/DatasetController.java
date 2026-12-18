@@ -1,5 +1,8 @@
 package com.demir.testhub.dataset;
 
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -20,6 +23,7 @@ import java.util.List;
  * İçe aktarma önizlemesi: POST /api/datasets/parse (kaydetmez)
  */
 @RestController
+@RequiresPermission(value = Permission.EDIT, on = AccessTarget.DATASET)
 @RequestMapping("/api/datasets")
 public class DatasetController {
 
@@ -29,16 +33,19 @@ public class DatasetController {
         this.datasetService = datasetService;
     }
 
+    @RequiresPermission(value = Permission.VIEW, on = AccessTarget.ANY_PROJECT)
     @GetMapping
     public List<DatasetSummary> list() {
         return datasetService.findAll();
     }
 
+    @RequiresPermission(value = Permission.VIEW, on = AccessTarget.ANY_PROJECT)
     @GetMapping("/{id}")
     public DatasetResponse get(@PathVariable Long id) {
         return datasetService.findById(id);
     }
 
+    @RequiresPermission(value = Permission.EDIT, on = AccessTarget.ANY_PROJECT)
     @PostMapping
     public ResponseEntity<DatasetResponse> create(@Valid @RequestBody DatasetRequest request) {
         DatasetResponse created = datasetService.create(request);
@@ -65,6 +72,7 @@ public class DatasetController {
      * İstek: {"format": "CSV", "content": "amount;currency\n1000;KGS\n0;KGS"}
      * Yanıt: {"columns": ["amount", "currency"], "rows": [{"amount": "1000", "currency": "KGS"}, ...]}
      */
+    @RequiresPermission(value = Permission.EDIT, on = AccessTarget.ANY_PROJECT)
     @PostMapping("/parse")
     public DatasetContent parse(@Valid @RequestBody DatasetParseRequest request) {
         return datasetService.parse(request);

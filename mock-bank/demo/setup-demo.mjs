@@ -14,9 +14,14 @@
 //   node mock-bank\demo\setup-demo.mjs --replace             demo kayıtları varsa önce siler, yeniden kurar
 //   node mock-bank\demo\setup-demo.mjs --testhub http://localhost:8081 --mockbank http://localhost:8090
 //
+// Giriş: sistem yöneticisi hesabıyla (API oluşturmak yalnızca onun işi). Kullanıcı adı ve şifre sorulur; sormadan
+// çalışsın istenirse TESTHUB_USERNAME ve TESTHUB_PASSWORD ortam değişkenlerinden okunur.
+//
 // Çıkış kodu: senaryo geçtiyse 0, kaldıysa ya da kurulum hata verdiyse 1.
 
 import { readFile } from 'node:fs/promises'
+import { createInterface } from 'node:readline/promises'
+import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
 const args = process.argv.slice(2)
@@ -44,8 +49,8 @@ class HttpError extends Error {
   }
 }
 
-async function call(method, url, body) {
-  const init = { method, headers: {} }
+async function call(method, url, body, headers = {}) {
+  const init = { method, headers }
   if (body instanceof FormData) {
     init.body = body
   } else if (body !== undefined) {
@@ -58,6 +63,7 @@ async function call(method, url, body) {
   } catch (e) {
     throw new Error(`${url} adresine bağlanılamadı (${e.cause?.code ?? e.message}). Uygulama açık mı?`)
   }
+  if (url.startsWith(TESTHUB)) keepCookies(response)
   const text = await response.text()
   let json
   try {
@@ -71,7 +77,42 @@ async function call(method, url, body) {
   return json
 }
 
-const testhub = (method, path, body) => call(method, `${TESTHUB}${path}`, body)
+// TestHub oturumu çerezle yürür. Tarayıcının kendiliğinden yaptığını burada elle yapıyoruz: gelen çerezleri sakla, her
+// istekte geri gönder; XSRF-TOKEN çerezini ayrıca başlığa yaz (CSRF önlemi).
+const cookies = new Map()
+
+function keepCookies(response) {
+  for (const line of response.headers.getSetCookie()) {
+    const [pair] = line.split(';')
+    const i = pair.indexOf('=')
+    cookies.set(pair.slice(0, i), pair.slice(i + 1))
+  }
+}
+
+const testhub = (method, path, body) => call(method, `${TESTHUB}${path}`, body, {
+  Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; '),
+  'X-XSRF-TOKEN': cookies.get('XSRF-TOKEN') ?? '',
+})
+
+// Sorar; secret: yazılanlar ekrana basılmaz.
+async function ask(question, secret = false) {
+  process.stdout.write(question)
+  const silent = new Writable({ write: (chunk, encoding, done) => done() })
+  const reader = createInterface({ input: process.stdin, output: secret ? silent : process.stdout, terminal: process.stdin.isTTY })
+  const answer = await reader.question('')
+  reader.close()
+  if (secret) console.log()
+  return answer.trim()
+}
+
+async function signIn() {
+  const session = await testhub('GET', '/api/auth/session')
+  if (session.setupRequired) throw new Error('Önce TestHub\'ı tarayıcıda açıp ilk yöneticiyi oluşturun.')
+  const username = process.env.TESTHUB_USERNAME ?? await ask('TestHub kullanıcı adı: ')
+  const password = process.env.TESTHUB_PASSWORD ?? await ask('Şifre: ', true)
+  const { user } = await testhub('POST', '/api/auth/login', { username, password })
+  if (!user.admin) throw new Error(`"${user.username}" sistem yöneticisi değil; demoyu yalnızca sistem yöneticisi kurabilir.`)
+}
 const step = (text) => console.log(`\n▸ ${text}`)
 const ok = (text) => console.log(`  ✓ ${text}`)
 
@@ -203,7 +244,7 @@ async function setUp() {
   step('Bağlantılar kontrol ediliyor')
   await call('GET', `${MOCKBANK}/admin/mode`)
   ok(`Mock Banka: ${MOCKBANK}`)
-  await testhub('GET', '/api/projects')
+  await signIn()
   ok(`TestHub: ${TESTHUB}`)
 
   // Önce bu: demo zaten varsa ve --replace yoksa Mock Banka'ya dokunmadan durur.

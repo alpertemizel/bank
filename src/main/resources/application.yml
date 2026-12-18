@@ -34,6 +34,14 @@ spring:
 
 server:
   port: 8080
+  servlet:
+    session:
+      timeout: 2h   # bu kadar hareketsiz kalan oturum kapanır
+      cookie:
+        http-only: true    # sayfadaki JavaScript oturum çerezini okuyamaz
+        same-site: lax     # başka bir siteden gönderilen isteklere eklenmez
+        # HTTPS arkasında true yapın: çerez şifresiz bağlantıda hiç gönderilmez. Yerelde http olduğu için kapalı.
+        secure: ${TESTHUB_COOKIE_SECURE:false}
 
 testhub:
   outbound:
@@ -75,6 +83,11 @@ testhub:
     min-interval: 5m                  # bir zamanlamanın iki çalışması arası en az bu kadar olmalı
     default-time-zone: Europe/Istanbul
     max-runs-per-tick: 20             # bir turda en fazla kaç zamanlama; kalanlar sonraki tura
+  # Sunucuya kurulumda ilk sistem yöneticisi (bkz. InitialAdmin). Yalnızca hiç kullanıcı yokken kullanılır; şifre ilk
+  # girişte değiştirilir. Yerelde boş bırakın: ekran ilk yöneticiyi oluşturma formunu gösterir.
+  auth:
+    admin-username: ${TESTHUB_ADMIN_USERNAME:admin}
+    admin-password: ${TESTHUB_ADMIN_PASSWORD:}
   crypto:
     # Ortam token/şifrelerini şifreleyen AES-256 anahtarı (Base64, 32 bayt). Bkz. SecretCipher.
     # Sunucularda TESTHUB_CRYPTO_KEY ortam değişkeni ZORUNLU. ":" sonrası yalnızca yerel geliştirme

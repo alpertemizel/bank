@@ -17,5 +17,11 @@ public enum AuditTargetType {
     /** Zamanlanmış çalıştırma (bir takımı cron'a göre çalıştıran kayıt) */
     SCHEDULE,
     /** Veri seti (senaryoyu satır satır çalıştıran girdi tablosu) */
-    DATASET
+    DATASET,
+    /** TestHub kullanıcısı */
+    USER,
+    /** Bir kullanıcının bir API'deki rolü (target_id: kullanıcının id'si) */
+    MEMBER,
+    /** CI erişim anahtarı */
+    API_TOKEN
 }

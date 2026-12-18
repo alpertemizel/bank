@@ -1,5 +1,6 @@
 package com.demir.testhub.expression;
 
+import com.demir.testhub.access.SignedIn;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Hata bir HTTP hatası değil, cevabın kendisi: geçersiz formül için de 200 döner (valid: false).
  */
 @RestController
+@SignedIn
 @RequestMapping("/api/expressions")
 public class ExpressionController {
 

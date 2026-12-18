@@ -4,6 +4,7 @@ import type { TestCase } from '../../api/testCases'
 import { methodBadgeClass } from '../methodBadge'
 import type { Workspace } from '../useWorkspace'
 import { DRAG_TYPE, type DragItem } from './model'
+import { useSession } from '../../session/useSession'
 
 // Tasarımcının sol paneli: eklenebilecek adımlar. Mimari belgedeki "API kaydından tuvale sürükle":
 // her API'nin (projenin) kayıtlı testleri ve bekleme / değişken atama adımları.
@@ -15,6 +16,9 @@ export default function StepPalette({ workspace, onAdd }: {
   workspace: Workspace
   onAdd: (item: DragItem) => void
 }) {
+  const { can } = useSession()
+  // Yalnızca düzenleme yetkisi olan API'ler: başka bir API'nin testini eklemeyi backend de reddeder.
+  const projects = workspace.projects.filter((p) => can('EDIT', p.id))
   const [query, setQuery] = useState('')
   // Kapalı projeler; varsayılan hepsi açık.
   const [closed, setClosed] = useState<Set<number>>(new Set())
@@ -55,7 +59,7 @@ export default function StepPalette({ workspace, onAdd }: {
             placeholder="Test ara" aria-label="Test ara" />
         </div>
         <div className="flex flex-col gap-2">
-          {workspace.projects.map((project) => {
+          {projects.map((project) => {
             const tests = (workspace.testsByProject[project.id] ?? []).filter(matches)
             if (tests.length === 0) return null
             const open = q !== '' || !closed.has(project.id)
@@ -81,7 +85,7 @@ export default function StepPalette({ workspace, onAdd }: {
               </div>
             )
           })}
-          {workspace.projects.every((p) => (workspace.testsByProject[p.id] ?? []).filter(matches).length === 0) && (
+          {projects.every((p) => (workspace.testsByProject[p.id] ?? []).filter(matches).length === 0) && (
             <p className="mb-0 text-sm text-muted">
               {q === '' ? "Henüz test yok. Bir API'nin sayfasında test kaydedin." : 'Aramaya uyan test yok.'}
             </p>

@@ -1,5 +1,7 @@
 package com.demir.testhub.testcase;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -17,6 +19,7 @@ import java.util.List;
 
 /** Test case'ler projenin alt kaynağı: /api/projects/{projectId}/test-cases */
 @RestController
+@RequiresPermission(Permission.EDIT)
 @RequestMapping("/api/projects/{projectId}/test-cases")
 public class TestCaseController {
 
@@ -26,11 +29,13 @@ public class TestCaseController {
         this.testCaseService = testCaseService;
     }
 
+    @RequiresPermission(Permission.VIEW)
     @GetMapping
     public List<TestCaseResponse> list(@PathVariable Long projectId) {
         return testCaseService.findAll(projectId);
     }
 
+    @RequiresPermission(Permission.VIEW)
     @GetMapping("/{id}")
     public TestCaseResponse get(@PathVariable Long projectId, @PathVariable Long id) {
         return testCaseService.findById(projectId, id);

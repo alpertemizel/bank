@@ -1,5 +1,8 @@
 // CI işinden TestHub çalıştırması başlatır, bitmesini bekler, JUnit raporunu yazar (Faz 6b).
 //
+// Erişim anahtarı: TestHub'da "Hesabım" sayfasından alınır, TESTHUB_TOKEN ortam değişkeniyle verilir. Bilerek komut
+// satırı seçeneği DEĞİL: komut satırı CI loglarında ve süreç listesinde görünür.
+//
 // Kullanım:
 //   node ci/testhub-run.mjs --suite "Regresyon" --env DEV --junit testhub-report.xml
 //   node ci/testhub-run.mjs --scenario "Para transferi" --env "Auth=DEV" --env "PayHub=TEST"
@@ -30,6 +33,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const RETRIES = 10
 const RETRY_WAIT_MS = 3000
 
+const TOKEN = process.env.TESTHUB_TOKEN?.trim()
+
 /** Kullanıcıya olduğu gibi gösterilecek hata; yığın izi (stack trace) yazılmaz. */
 class RunError extends Error {}
 
@@ -41,7 +46,12 @@ async function call(base, method, path, { body, canRepeat = method === 'GET' } =
     try {
       response = await fetch(base + path, {
         method,
-        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${TOKEN}`,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        // Yönlendirme izlenmez: anahtar, beklenmeyen bir adrese gitmesin.
+        redirect: 'error',
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(30_000),
       })
@@ -137,6 +147,9 @@ async function selectEnvironments(base, projects, options) {
 
 async function main() {
   const options = readOptions()
+  if (!TOKEN) {
+    throw new RunError('TESTHUB_TOKEN tanımlı değil. TestHub\'da "Hesabım" sayfasından bir erişim anahtarı oluşturun.')
+  }
   const base = options.testhub
   const path = options.suite ? '/api/test-suites' : '/api/scenarios'
   const target = find(await json(base, 'GET', path), options.suite ?? options.scenario, options.suite ? 'Test seti' : 'Senaryo')

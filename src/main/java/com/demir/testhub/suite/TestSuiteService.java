@@ -1,5 +1,8 @@
 package com.demir.testhub.suite;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.ProjectScope;
 import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
@@ -44,13 +47,15 @@ public class TestSuiteService {
     private final TestCaseService testCaseService;
     private final ProjectNames projectNames;
     private final AuditService auditService;
+    private final AccessService accessService;
 
     public TestSuiteService(TestSuiteRepository testSuiteRepository, TestCaseService testCaseService,
-                            ProjectNames projectNames, AuditService auditService) {
+                            ProjectNames projectNames, AuditService auditService, AccessService accessService) {
         this.testSuiteRepository = testSuiteRepository;
         this.testCaseService = testCaseService;
         this.projectNames = projectNames;
         this.auditService = auditService;
+        this.accessService = accessService;
     }
 
     /** Takım ve testlerinin tam hali (çalıştırma motoru için). */
@@ -86,15 +91,20 @@ public class TestSuiteService {
         }
     }
 
+    /** Yalnızca kullanıcının, dokunduğu TÜM API'leri görebildiği setler. */
     @Transactional(readOnly = true)
     public List<TestSuiteResponse> findAll() {
+        ProjectScope visible = accessService.visibleProjects();
         List<TestSuite> suites = testSuiteRepository.findAllByOrderByName();
         // Tüm takımların testlerini tek sorguda getir ("N+1" sorunu, bkz. ScenarioService.findAll).
         var allIds = new HashSet<Long>();
         suites.forEach(s -> allIds.addAll(s.getTestCaseIds()));
         Map<Long, TestCaseResponse> testCases = testCaseService.findAllByIds(allIds);
         Map<Long, String> names = namesOf(testCases);
-        return suites.stream().map(s -> toResponse(s, testCases, names)).toList();
+        return suites.stream()
+                .map(s -> toResponse(s, testCases, names))
+                .filter(s -> visible.covers(s.projects().stream().map(ProjectRef::id).toList()))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -170,6 +180,9 @@ public class TestSuiteService {
                 throw new NotFoundException("Test bulunamadı: " + testCaseId);
             }
         }
+        // Eklenen testlerin API'lerinde de yetki gerekir (bkz. ScenarioService.apply).
+        accessService.require(testCases.values().stream().map(TestCaseResponse::projectId).distinct().toList(),
+                Permission.EDIT);
         // Veri seti (V18) yalnızca senaryolara bağlanır; takımda {{data.x}}'in değeri hiç gelmez ve test
         // "Tanımsız değişken" ile kalırdı. Bunu kaydederken söylüyoruz.
         List<String> dataColumns = InputVariables.dataColumns(request.testCaseIds().stream().map(testCases::get).toList());

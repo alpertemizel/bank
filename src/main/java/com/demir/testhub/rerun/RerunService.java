@@ -1,5 +1,8 @@
 package com.demir.testhub.rerun;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
 import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.execution.SecretMasker;
@@ -47,16 +50,19 @@ public class RerunService {
     private final TestSuiteService testSuiteService;
     private final ScenarioRunService scenarioRunService;
     private final JsonMapper jsonMapper;
+    private final AccessService accessService;
 
     public RerunService(RunHistoryService runHistoryService, TestRunService testRunService,
                         SuiteRunService suiteRunService, TestSuiteService testSuiteService,
-                        ScenarioRunService scenarioRunService, JsonMapper jsonMapper) {
+                        ScenarioRunService scenarioRunService, JsonMapper jsonMapper,
+                        AccessService accessService) {
         this.runHistoryService = runHistoryService;
         this.testRunService = testRunService;
         this.suiteRunService = suiteRunService;
         this.testSuiteService = testSuiteService;
         this.scenarioRunService = scenarioRunService;
         this.jsonMapper = jsonMapper;
+        this.accessService = accessService;
     }
 
     /**
@@ -76,6 +82,11 @@ public class RerunService {
         if (stored == null) {
             throw new ConflictException("Çalıştırma #" + runId + " çok eski: hangi ortam ve değişkenlerle çalıştığı "
                     + "saklanmamış. Kendi sayfasından yeniden çalıştırın.");
+        }
+        // Güncel tanım çalışacak: senaryoya/sete o günden sonra, kullanıcının yetkisi olmayan bir API eklenmiş olabilir.
+        if (run.kind() != RunKind.TEST) {
+            accessService.require(run.kind() == RunKind.SUITE ? AccessTarget.SUITE : AccessTarget.SCENARIO,
+                    run.targetId(), Permission.RUN);
         }
         JsonNode snapshot = jsonMapper.readTree(stored);
         Map<Long, Long> environments = new LinkedHashMap<>();

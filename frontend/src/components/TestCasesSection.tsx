@@ -9,6 +9,7 @@ import { testInputs, toRecord } from './runVariables'
 import TestRunResult from './TestRunResult'
 import { resultBadge } from './runStatus'
 import { methodBadgeClass } from './methodBadge'
+import { useSession } from '../session/useSession'
 
 type Props = {
   projectId: number
@@ -23,6 +24,7 @@ type Props = {
 // "Aç" testi Explorer'a yükler (istek, doğrulamalar ve değişkenler orada düzenlenir),
 // "Çalıştır" testi seçili ortamda çalıştırıp doğrulama sonuçlarını gösterir.
 export default function TestCasesSection({ projectId, environments, testCases, onOpen, onChanged }: Props) {
+  const { can } = useSession()
   const [error, setError] = useState<string | null>(null)
   const [environmentId, setEnvironmentId] = useState<number | null>(null)
   // Testlerdeki {{değişken}} yerlerine konacak değerler. Ör. customerId = CUST-001 (sentetik veri).
@@ -99,7 +101,7 @@ export default function TestCasesSection({ projectId, environments, testCases, o
           </p>
         ) : (
           <>
-            {environments.length === 0 ? (
+            {!can('RUN', projectId) ? null : environments.length === 0 ? (
               <p className="mb-4 text-sm text-muted">Testleri çalıştırmak için önce bir ortam ekleyin.</p>
             ) : (
               <div className="mb-4 grid gap-6 lg:grid-cols-[12rem_1fr]">
@@ -174,19 +176,19 @@ export default function TestCasesSection({ projectId, environments, testCases, o
                           )}
                         </td>
                         <td className="pe-0 text-end">
-                          <button
+                          {can('RUN', projectId) && <button
                             className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
                             onClick={() => handleRun(testCase)}
                             disabled={environment === null || runningId !== null}
                           >
                             <Play size={14} /> {runningId === testCase.id ? 'Çalışıyor…' : 'Çalıştır'}
-                          </button>
-                          <button className="btn btn-text-primary btn-sm" onClick={() => onOpen(testCase)}>
+                          </button>}
+                          {can('EDIT', projectId) && <><button className="btn btn-text-primary btn-sm" onClick={() => onOpen(testCase)}>
                             Aç
                           </button>
                           <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(testCase)}>
                             Sil
-                          </button>
+                          </button></>}
                         </td>
                       </tr>
                     )

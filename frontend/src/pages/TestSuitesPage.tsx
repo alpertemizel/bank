@@ -33,6 +33,7 @@ import {
   toRows,
 } from '../components/runVariables'
 import RowEnvironmentSelect from '../components/RowEnvironmentSelect'
+import { useSession } from '../session/useSession'
 
 // "/test-suites": test takımları. Birbirinden bağımsız testleri tek tıkla toplu çalıştırır (ör. gece regresyonu).
 // Senaryodan farkı: testler arasında değişken aktarılmaz, bir testin kalması diğerlerini durdurmaz.
@@ -40,6 +41,7 @@ import RowEnvironmentSelect from '../components/RowEnvironmentSelect'
 // Yapı ScenariosPage ile aynı: editingId === null → yeni takım, sayı → o takımı düzenliyor.
 export default function TestSuitesPage() {
   const workspace = useWorkspace()
+  const { canAll, canAny } = useSession()
   const [suites, setSuites] = useState<TestSuite[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -225,7 +227,7 @@ export default function TestSuitesPage() {
         <div className="card-body p-5">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="card-title text-lg">Tüm test setleri</h2>
-            {!formOpen && hasTests && (
+            {!formOpen && hasTests && canAny('EDIT') && (
               <button className="btn btn-outline-primary btn-sm inline-flex items-center gap-1" onClick={openNew}>
                 <Plus size={14} /> Yeni test seti
               </button>
@@ -398,7 +400,7 @@ export default function TestSuitesPage() {
                           {background.live && runningId === suite.id ? (
                             <RunningControls text={progressText(background.live)}
                               cancelRequested={background.live.cancelRequested} onCancel={() => void handleCancel()} />
-                          ) : (
+                          ) : canAll('RUN', suite.projects.map((p) => p.id)) && (
                             <button
                               className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
                               onClick={() => void handleRun(suite)}
@@ -408,12 +410,12 @@ export default function TestSuitesPage() {
                               <Play size={14} /> Çalıştır
                             </button>
                           )}
-                          <button className="btn btn-text-primary btn-sm" onClick={() => startEdit(suite)}>
+                          {canAll('EDIT', suite.projects.map((p) => p.id)) && <><button className="btn btn-text-primary btn-sm" onClick={() => startEdit(suite)}>
                             Düzenle
                           </button>
                           <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(suite)}>
                             Sil
-                          </button>
+                          </button></>}
                         </td>
                       </tr>
                     )

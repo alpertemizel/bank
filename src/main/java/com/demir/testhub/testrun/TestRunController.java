@@ -1,5 +1,7 @@
 package com.demir.testhub.testrun;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import com.demir.testhub.history.RunOrigin;
 import com.demir.testhub.history.RunTrigger;
 import jakarta.validation.Valid;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  * - 429: aynı anda çalıştırma sınırı dolu.
  */
 @RestController
+@RequiresPermission(Permission.RUN)
 public class TestRunController {
 
     private final TestRunService testRunService;

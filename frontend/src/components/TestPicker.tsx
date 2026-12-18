@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { Workspace } from './useWorkspace'
+import { useSession } from '../session/useSession'
 
 type Props = {
   workspace: Workspace
@@ -15,7 +16,9 @@ type Props = {
 // İki adımlı seçim: önce proje (mikroservis), sonra o projenin testi. Farklı projelerden test eklemek için
 // proje değiştirip tekrar "Ekle"ye basmak yeterli.
 export default function TestPicker({ workspace, onAdd, exclude = [], allowAddAll = false }: Props) {
-  const projectsWithTests = workspace.projects.filter((p) => (workspace.testsByProject[p.id] ?? []).length > 0)
+  const { can } = useSession()
+  // Yalnızca düzenleme yetkisi olan API'ler: başka bir API'nin testini eklemeyi backend de reddeder.
+  const projectsWithTests = workspace.projects.filter((p) => can('EDIT', p.id) && (workspace.testsByProject[p.id] ?? []).length > 0)
   const [projectId, setProjectId] = useState<number | null>(null)
   const [testCaseId, setTestCaseId] = useState<number | null>(null)
 

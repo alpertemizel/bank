@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { listAuditEvents, type AuditAction, type AuditPage as AuditPageData, type AuditTargetType } from '../api/audit'
 import { errorMessage } from '../api/client'
 import { listProjects, type Project } from '../api/projects'
+import { useSession } from '../session/useSession'
 
 // Record<A, B>: "A'nın her değeri için bir B". Backend'e yeni bir işlem türü eklenip burası unutulursa
 // TypeScript derleme hatası verir (npm run build), etiketsiz kalan tür olmaz.
@@ -17,6 +18,9 @@ const actionLabels: Record<AuditAction, string> = {
   SEND: 'İstek gönderdi',
   PURGE: 'Eski kayıtları sildi',
   CANCEL: 'İptal etti',
+  LOGIN: 'Giriş yaptı',
+  LOGIN_FAILED: 'Hatalı giriş',
+  PASSWORD_CHANGE: 'Şifre değiştirdi',
 }
 
 // Renk, işlemin "ağırlığını" gösterir: silme kırmızı, sırla ilgili işlemler sarı, çalıştırma mavi.
@@ -31,6 +35,9 @@ const actionBadges: Record<AuditAction, string> = {
   SEND: 'badge-subtle-info',
   PURGE: 'badge-subtle-danger',
   CANCEL: 'badge-subtle-warning',
+  LOGIN: 'badge-subtle-neutral',
+  LOGIN_FAILED: 'badge-subtle-danger',
+  PASSWORD_CHANGE: 'badge-subtle-warning',
 }
 
 const targetLabels: Record<AuditTargetType, string> = {
@@ -45,14 +52,20 @@ const targetLabels: Record<AuditTargetType, string> = {
   REGRESSION_BASELINE: 'Regresyon referansı',
   SCHEDULE: 'Zamanlama',
   DATASET: 'Veri seti',
+  USER: 'Kullanıcı',
+  MEMBER: 'Üye',
+  API_TOKEN: 'Erişim anahtarı',
 }
 
 // Denetim kaydı ("/audit"): kim, ne zaman, hangi projede neyi değiştirdi ya da çalıştırdı.
 // Kayıtlar yalnızca okunur; ekrandan silinemez/değiştirilemez (veritabanı da izin vermez).
 // Silinmiş projelerin kayıtları da burada görünür; bu yüzden ekran proje sayfasının içinde değil, ayrı.
 export default function AuditPage() {
+  // Sistem yöneticisi hepsini görür; API yöneticisi yalnızca yöneticisi olduğu API'leri, birini seçerek.
+  const { user, can } = useSession()
+  const managedIds = Object.keys(user.roles).map(Number).filter((id) => can('MANAGE', id))
   const [projects, setProjects] = useState<Project[]>([])
-  const [projectId, setProjectId] = useState<number | null>(null)
+  const [projectId, setProjectId] = useState<number | null>(user.admin ? null : managedIds[0] ?? null)
   const [page, setPage] = useState(0)
   const [data, setData] = useState<AuditPageData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -114,8 +127,8 @@ export default function AuditPage() {
                 setPage(0)
               }}
             >
-              <option value="">Tüm API'ler</option>
-              {projects.map((p) => (
+              {user.admin && <option value="">Tüm API'ler</option>}
+              {projects.filter((p) => can('MANAGE', p.id)).map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
@@ -132,7 +145,7 @@ export default function AuditPage() {
           {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
 
           {data === null ? (
-            <p className="mb-0 text-muted">Yükleniyor…</p>
+            !error && <p className="mb-0 text-muted">Yükleniyor…</p>
           ) : data.items.length === 0 ? (
             <p className="mb-0 text-muted">Kayıt yok.</p>
           ) : (

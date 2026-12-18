@@ -1,5 +1,6 @@
 import { Link, Route, Routes } from 'react-router'
 import Layout from './layout/Layout'
+import AccountPage from './pages/AccountPage'
 import AuditPage from './pages/AuditPage'
 import DashboardPage from './pages/DashboardPage'
 import DatasetsPage from './pages/DatasetsPage'
@@ -10,6 +11,7 @@ import ScenarioDesignerPage from './pages/ScenarioDesignerPage'
 import ScenariosPage from './pages/ScenariosPage'
 import SchedulesPage from './pages/SchedulesPage'
 import TestSuitesPage from './pages/TestSuitesPage'
+import UsersPage from './pages/UsersPage'
 
 // <Routes> içindeki <Route>'lar "hangi adreste hangi sayfa?" tablosudur.
 // Backend'deki @GetMapping("/{id}") ile aynı fikir: ":projectId" adresteki değişken parçadır.
@@ -32,6 +34,8 @@ export default function App() {
         <Route path="/schedules" element={<SchedulesPage />} />
         <Route path="/runs" element={<RunHistoryPage />} />
         <Route path="/audit" element={<AuditPage />} />
+        <Route path="/users" element={<UsersPage />} />
+        <Route path="/account" element={<AccountPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         {/* "*": yukarıdakilerin hiçbirine uymayan her adres. */}
         <Route

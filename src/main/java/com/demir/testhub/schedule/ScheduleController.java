@@ -1,5 +1,9 @@
 package com.demir.testhub.schedule;
 
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
+import com.demir.testhub.access.SignedIn;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -21,6 +25,7 @@ import java.util.List;
  * ("preview" sabit bir yol; Spring onu "/{id}" kalıbından önce eşleştirir.)
  */
 @RestController
+@RequiresPermission(value = Permission.EDIT, on = AccessTarget.SCHEDULE)
 public class ScheduleController {
 
     private static final String BASE = "/api/schedules";
@@ -31,16 +36,19 @@ public class ScheduleController {
         this.scheduleService = scheduleService;
     }
 
+    @SignedIn
     @GetMapping(BASE)
     public List<ScheduleResponse> list() {
         return scheduleService.findAll();
     }
 
+    @RequiresPermission(value = Permission.VIEW, on = AccessTarget.SCHEDULE)
     @GetMapping(BASE + "/{id}")
     public ScheduleResponse get(@PathVariable Long id) {
         return scheduleService.findById(id);
     }
 
+    @RequiresPermission(value = Permission.EDIT, on = AccessTarget.ANY_PROJECT)
     @PostMapping(BASE)
     public ResponseEntity<ScheduleResponse> create(@Valid @RequestBody ScheduleRequest request) {
         ScheduleResponse created = scheduleService.create(request);
@@ -63,6 +71,7 @@ public class ScheduleController {
         return ResponseEntity.noContent().build();
     }
 
+    @SignedIn
     @GetMapping(BASE + "/preview")
     public CronPreviewResponse preview(@RequestParam String cron, @RequestParam(required = false) String timeZone) {
         return scheduleService.preview(cron, timeZone);

@@ -2,10 +2,13 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { errorMessage } from '../api/client'
 import { createProject, deleteProject, listProjects, type Project } from '../api/projects'
+import { useSession } from '../session/useSession'
 
 // Ana sayfa ("/"): proje listesi, proje ekleme ve silme.
 // Önceden App.tsx'in içindeydi; sayfa sayısı artınca her sayfa pages/ klasöründe kendi dosyasına taşındı.
 export default function ProjectsPage() {
+  // API ekleme ve silme yalnızca sistem yöneticisinde; liste ise kullanıcının rolü olan API'lerdir.
+  const { user } = useSession()
   // useState: bileşenin "hafızası". Değer setX ile değişince React ekranı yeniden çizer.
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
@@ -65,7 +68,7 @@ export default function ProjectsPage() {
 
       {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
 
-      <div className="card mb-6 border-0">
+      {user.admin && <div className="card mb-6 border-0">
         <div className="card-body p-5">
           <h2 className="card-title mb-4 text-lg">Yeni API</h2>
           <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-4">
@@ -95,14 +98,16 @@ export default function ProjectsPage() {
             </button>
           </form>
         </div>
-      </div>
+      </div>}
 
       <div className="card border-0">
         <div className="card-body p-5">
           {loading ? (
             <p className="mb-0 text-muted">Yükleniyor…</p>
           ) : projects.length === 0 ? (
-            <p className="mb-0 text-muted">Henüz API yok.</p>
+            <p className="mb-0 text-muted">
+              {user.admin ? 'Henüz API yok.' : "Henüz hiçbir API'de rolünüz yok. API'nin yöneticisinden sizi üye eklemesini isteyin."}
+            </p>
           ) : (
             // overflow-x-auto: tablo dar ekrana sığmazsa sayfa yerine sadece tablo yana kayar.
             <div className="overflow-x-auto">
@@ -128,9 +133,11 @@ export default function ProjectsPage() {
                       <td className="whitespace-normal">{project.description ?? <span className="text-muted">—</span>}</td>
                       <td className="text-muted">{new Date(project.createdAt).toLocaleString('tr-TR')}</td>
                       <td className="pe-0 text-end">
-                        <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(project)}>
-                          Sil
-                        </button>
+                        {user.admin && (
+                          <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(project)}>
+                            Sil
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

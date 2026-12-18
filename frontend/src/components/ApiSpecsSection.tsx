@@ -9,6 +9,7 @@ import {
   type ApiSpec,
 } from '../api/apiSpecs'
 import { methodBadgeClass } from './methodBadge'
+import { useSession } from '../session/useSession'
 
 // Proje detay sayfasındaki "API tanımları" bölümü: OpenAPI dosyası yükleme, yüklenenlerin listesi
 // ve seçilen tanımın endpoint'leri.
@@ -26,6 +27,7 @@ export default function ApiSpecsSection({
   projectId: number
   onTryEndpoint: (endpoint: ApiEndpoint) => void
 }) {
+  const canEdit = useSession().can('EDIT', projectId)
   const [specs, setSpecs] = useState<ApiSpec[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -97,7 +99,7 @@ export default function ApiSpecsSection({
 
           {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
 
-          <form onSubmit={handleUpload} className="mb-6 flex flex-wrap items-end gap-4">
+          {canEdit && <form onSubmit={handleUpload} className="mb-6 flex flex-wrap items-end gap-4">
             <div className="form-field w-full sm:w-96">
               <label htmlFor="specFile" className="form-label">OpenAPI / Swagger dosyası (JSON veya YAML)</label>
               <input
@@ -113,7 +115,7 @@ export default function ApiSpecsSection({
             <button type="submit" className="btn btn-primary" disabled={uploading || file === null}>
               {uploading ? 'Yükleniyor…' : 'İçe aktar'}
             </button>
-          </form>
+          </form>}
 
           {specs.length === 0 ? (
             <p className="mb-0 text-muted">Bu API'ye henüz OpenAPI tanımı yüklenmedi.</p>
@@ -143,9 +145,9 @@ export default function ApiSpecsSection({
                         >
                           {spec.id === selectedId ? 'Gizle' : "Endpoint'ler"}
                         </button>
-                        <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(spec)}>
+                        {canEdit && <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(spec)}>
                           Sil
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   ))}
@@ -188,9 +190,9 @@ export default function ApiSpecsSection({
                       </td>
                       <td className="text-muted">{endpoint.tag ?? '—'}</td>
                       <td className="pe-0 text-end">
-                        <button className="btn btn-text-primary btn-sm" onClick={() => onTryEndpoint(endpoint)}>
+                        {canEdit && <button className="btn btn-text-primary btn-sm" onClick={() => onTryEndpoint(endpoint)}>
                           Dene
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   ))}

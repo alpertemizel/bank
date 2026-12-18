@@ -1,5 +1,7 @@
 package com.demir.testhub.apispec;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -19,6 +21,7 @@ import java.util.List;
  * Bir projenin API tanımları (OpenAPI/Swagger dosyaları): /api/projects/{projectId}/api-specs
  */
 @RestController
+@RequiresPermission(Permission.VIEW)
 @RequestMapping("/api/projects/{projectId}/api-specs")
 public class ApiSpecController {
 
@@ -50,6 +53,7 @@ public class ApiSpecController {
      *
      * POST /api/projects/1/api-specs → 201 + Location: /api/projects/1/api-specs/{yeniId}
      */
+    @RequiresPermission(Permission.EDIT)
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiSpecResponse> importSpec(@PathVariable Long projectId,
                                                       @RequestParam("file") MultipartFile file) {
@@ -61,6 +65,7 @@ public class ApiSpecController {
         return ResponseEntity.created(location).body(created);
     }
 
+    @RequiresPermission(Permission.EDIT)
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Long projectId, @PathVariable Long id) {
         apiSpecService.delete(projectId, id);

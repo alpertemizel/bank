@@ -9,6 +9,7 @@ import ScenarioRunResult from '../components/ScenarioRunResult'
 import StepProject from '../components/StepProject'
 import SuiteRunResult from '../components/SuiteRunResult'
 import TestRunResult from '../components/TestRunResult'
+import { useSession } from '../session/useSession'
 
 // Geçmiş türlere göre ayrı sekmelerde: senaryolar ve test setleri farklı şeyler (zincirli akış / bağımsız testler),
 // aynı listede karışınca okunmuyor. key adreste görünür: /runs?tur=test-seti. Böylece sayfa yenilenince sekme kalır.
@@ -335,6 +336,7 @@ export default function RunHistoryPage() {
 // Sonuç hücresi. Faz 6a'dan beri çalıştırmanın bir durumu var: sürüyor, bitti (geçti/kaldı), iptal edildi
 // ya da yarıda kaldı (uygulama kapandı). Geçti/kaldı yalnızca bitmiş ve iptal edilmiş çalıştırmada anlamlı.
 function RunStatusCell({ run, onCancel }: { run: RunSummary; onCancel: () => void }) {
+  const { canAll } = useSession()
   const counts = run.kind !== 'TEST' && <span className="ms-2 text-sm text-muted">{run.passedCount}/{run.totalCount}</span>
   if (run.status === 'RUNNING') {
     const p = run.progress
@@ -345,10 +347,10 @@ function RunStatusCell({ run, onCancel }: { run: RunSummary; onCancel: () => voi
           {p?.cancelRequested ? 'İptal ediliyor…' : p ? `${p.done}/${p.total} ${p.unit}` : ''}
         </span>
         {/* stopPropagation: tıklama satıra geçip ayrıntıyı açmasın. */}
-        <button type="button" className="btn btn-outline-danger btn-sm" disabled={!!p?.cancelRequested}
+        {canAll('RUN', run.projectIds) && <button type="button" className="btn btn-outline-danger btn-sm" disabled={!!p?.cancelRequested}
           onClick={(e) => { e.stopPropagation(); onCancel() }} onKeyDown={(e) => e.stopPropagation()}>
           İptal
-        </button>
+        </button>}
       </span>
     )
   }
@@ -368,21 +370,22 @@ function RunStatusCell({ run, onCancel }: { run: RunSummary; onCancel: () => voi
 
 // Biten çalıştırmayla yapılabilecekler (Faz 6b): yeniden çalıştırmak ve JUnit raporunu indirmek.
 function RunActions({ run, busy, onRerun }: { run: RunSummary; busy: boolean; onRerun: (onlyFailed: boolean) => void }) {
+  const canRun = useSession().canAll('RUN', run.projectIds)
   // Yalnızca test setinde: testler bağımsız. Senaryoda adımlar birbirine bağlı, ortasından başlanamaz.
   const failed = run.kind === 'SUITE' ? run.totalCount - run.passedCount : 0
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 px-1">
       <span className="me-auto text-sm text-muted">Çalıştırma #{run.id}</span>
-      {failed > 0 && (
+      {canRun && failed > 0 && (
         <button type="button" className="btn btn-primary btn-sm inline-flex items-center gap-1" disabled={busy}
           onClick={() => onRerun(true)} title="Geçmeyen testleri, aynı ortam ve değişkenlerle yeniden çalıştırır">
           <RotateCcw size={14} aria-hidden /> Kalanları çalıştır ({failed})
         </button>
       )}
-      <button type="button" className="btn btn-outline-neutral btn-sm inline-flex items-center gap-1" disabled={busy}
+      {canRun && <button type="button" className="btn btn-outline-neutral btn-sm inline-flex items-center gap-1" disabled={busy}
         onClick={() => onRerun(false)} title="Aynı ortam ve değişkenlerle, testlerin güncel haliyle baştan çalıştırır">
         <RotateCcw size={14} aria-hidden /> Yeniden çalıştır
-      </button>
+      </button>}
       <a className="btn btn-outline-neutral btn-sm inline-flex items-center gap-1" href={junitUrl(run.id)} download
         title="CI araçlarının okuduğu test raporu biçimi">
         <Download size={14} aria-hidden /> JUnit XML

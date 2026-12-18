@@ -1,18 +1,15 @@
 package com.demir.testhub.limits;
 
+import com.demir.testhub.common.ProblemWriter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * TestHub'a gelen isteklerin gövde boyutu sınırı (payload size limit).
@@ -33,11 +30,11 @@ import java.util.Map;
 public class RequestSizeFilter extends OncePerRequestFilter {
 
     private final long maxBytes;
-    private final JsonMapper jsonMapper;
+    private final ProblemWriter problemWriter;
 
-    public RequestSizeFilter(LimitProperties properties, JsonMapper jsonMapper) {
+    public RequestSizeFilter(LimitProperties properties, ProblemWriter problemWriter) {
         this.maxBytes = properties.maxRequestSize().toBytes();
-        this.jsonMapper = jsonMapper;
+        this.problemWriter = problemWriter;
     }
 
     @Override
@@ -45,27 +42,14 @@ public class RequestSizeFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         long length = request.getContentLengthLong();  // bilinmiyorsa -1
         if (length > maxBytes) {
-            reject(response, HttpStatus.CONTENT_TOO_LARGE,
+            problemWriter.write(response, HttpStatus.CONTENT_TOO_LARGE,
                     "İstek gövdesi çok büyük: en fazla " + (maxBytes / 1024) + " KB gönderilebilir.");
             return;
         }
         if (length < 0 && request.getHeader("Transfer-Encoding") != null) {
-            reject(response, HttpStatus.LENGTH_REQUIRED, "İstek gövdesinin boyutu (Content-Length) belirtilmeli.");
+            problemWriter.write(response, HttpStatus.LENGTH_REQUIRED, "İstek gövdesinin boyutu (Content-Length) belirtilmeli.");
             return;
         }
         chain.doFilter(request, response);
-    }
-
-    /** GlobalExceptionHandler'daki ProblemDetail ile aynı biçimde JSON hata yanıtı yazar. */
-    private void reject(HttpServletResponse response, HttpStatus status, String detail) throws IOException {
-        Map<String, Object> problem = new LinkedHashMap<>();
-        problem.put("type", "about:blank");
-        problem.put("title", status.getReasonPhrase());
-        problem.put("status", status.value());
-        problem.put("detail", detail);
-        response.setStatus(status.value());
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.setCharacterEncoding("UTF-8");
-        response.getWriter().write(jsonMapper.writeValueAsString(problem));
     }
 }

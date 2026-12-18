@@ -1,5 +1,7 @@
 package com.demir.testhub.explorer;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import com.demir.testhub.execution.ExchangeView;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
  * - 502 / 504: hedefe ulaşılamadı / zamanında yanıt vermedi.
  */
 @RestController
+@RequiresPermission(Permission.EDIT)
 @RequestMapping("/api/projects/{projectId}/explorer")
 public class ExplorerController {
 

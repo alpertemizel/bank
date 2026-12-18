@@ -7,6 +7,7 @@ import {
   type RegressionResult,
   type RegressionStatus,
 } from '../api/regression'
+import { useSession } from '../session/useSession'
 
 const statusLabels: Record<RegressionStatus, string> = {
   BASELINE_CREATED: 'REFERANS ALINDI',
@@ -47,9 +48,12 @@ export default function RegressionPanel({ regression, projectId, testCaseId, env
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const { can } = useSession()
+  // Referansı değiştirmek testin beklentisini değiştirmektir: düzenleme yetkisi ister.
+  const canEdit = projectId !== undefined && can('EDIT', projectId)
   const comparable = regression.status === 'PASSED' || regression.status === 'FAILED'
-  const canAccept = projectId !== undefined && runId != null && comparable && regression.differences.length > 0
-  const canReset = projectId !== undefined && comparable
+  const canAccept = canEdit && runId != null && comparable && regression.differences.length > 0
+  const canReset = canEdit && comparable
 
   // run: bir backend çağrısı; meşgul durumu ve sonuç/hata mesajı tek yerde yönetilsin.
   async function act(run: () => Promise<unknown>, done: string) {

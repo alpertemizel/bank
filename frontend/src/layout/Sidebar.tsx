@@ -7,10 +7,12 @@ import {
   ListOrdered,
   ShieldCheck,
   Table,
+  Users,
   X,
   type LucideIcon,
 } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router'
+import { useSession } from '../session/useSession'
 
 // Sol menü. Şablondaki sidebar.hbs'nin React hali.
 //
@@ -42,8 +44,10 @@ const navGroups: NavGroup[] = [
       { name: 'Çalıştırma geçmişi', icon: History, to: '/runs' },
     ],
   },
-  { label: 'Yönetim', items: [{ name: 'Denetim kaydı', icon: ShieldCheck, to: '/audit' }] },
 ]
+
+const auditItem: NavItem = { name: 'Denetim kaydı', icon: ShieldCheck, to: '/audit' }
+const usersItem: NavItem = { name: 'Kullanıcılar', icon: Users, to: '/users' }
 
 type SidebarProps = {
   open: boolean // mobilde menü açık mı? (geniş ekranda menü hep görünür)
@@ -51,6 +55,11 @@ type SidebarProps = {
 }
 
 export default function Sidebar({ open, onClose }: SidebarProps) {
+  const { user, canAny } = useSession()
+  // Yönetim grubu: kullanıcılar yalnızca sistem yöneticisine, denetim kaydı en az bir API'nin yöneticisine.
+  const adminItems = [...(user.admin ? [usersItem] : []), ...(canAny('MANAGE') ? [auditItem] : [])]
+  const groups = adminItems.length > 0 ? [...navGroups, { label: 'Yönetim', items: adminItems }] : navGroups
+
   return (
     <aside
       // offcanvas-lg: geniş ekranda (lg) normal bir sütun, dar ekranda soldan kayan panel.
@@ -67,7 +76,7 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
         </div>
 
         <nav className="flex grow flex-col overflow-y-auto px-4 pb-6">
-          {navGroups.map((group) => (
+          {groups.map((group) => (
             // key: React'in listedeki öğeleri ayırt etmesi için benzersiz bir değer.
             <div key={group.label ?? 'main'} className={group.label ? 'mt-5' : undefined}>
               {/* Grup başlığı tıklanmaz; yalnızca altındaki öğelerin ne işe yaradığını söyler. */}

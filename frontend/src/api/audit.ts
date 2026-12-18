@@ -12,6 +12,9 @@ export type AuditAction =
   | 'SEND'
   | 'PURGE'
   | 'CANCEL'
+  | 'LOGIN'
+  | 'LOGIN_FAILED'
+  | 'PASSWORD_CHANGE'
 
 export type AuditTargetType =
   | 'PROJECT'
@@ -25,6 +28,9 @@ export type AuditTargetType =
   | 'REGRESSION_BASELINE'
   | 'SCHEDULE'
   | 'DATASET'
+  | 'USER'
+  | 'MEMBER'
+  | 'API_TOKEN'
 
 // projectId: proje sonradan silinmiş olabilir; o zaman proje listesinde karşılığı bulunmaz.
 export type AuditEvent = {

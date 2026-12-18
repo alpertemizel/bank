@@ -1,5 +1,7 @@
 package com.demir.testhub.environment;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
  * ortam yanıtında (EnvironmentResponse.variables) zaten var, gizli olanlar değersiz.
  */
 @RestController
+@RequiresPermission(Permission.MANAGE)
 @RequestMapping("/api/projects/{projectId}/environments/{environmentId}/variables")
 public class EnvironmentVariableController {
 

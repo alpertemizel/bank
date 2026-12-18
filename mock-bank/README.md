@@ -36,7 +36,7 @@ Yukarıdaki adımları ve bir senaryoyu TestHub'ın REST API'si üzerinden kurup
 (`demo/setup-demo.mjs`, Node 18+). Mock Banka ve TestHub (`mock-bank` profiliyle) açık olmalı:
 
 ```powershell
-node mock-bank\demo\setup-demo.mjs             # kurar ve çalıştırır
+node mock-bank\demo\setup-demo.mjs             # kurar ve çalıştırır (sistem yöneticisi girişi sorar)
 node mock-bank\demo\setup-demo.mjs --replace   # demo kayıtları varsa önce siler
 # Farklı adresler: --testhub http://localhost:8080 --mockbank http://localhost:8090
 ```

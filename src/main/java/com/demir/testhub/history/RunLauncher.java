@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -93,15 +94,17 @@ public class RunLauncher {
      */
     public <R> RunStartedResponse runInBackground(NewRun run, RunLimiter.Permit permit, String unit, Body<R> body) {
         ActiveRun active = begin(run, permit, unit);
+        // Kullanıcı bilgisi thread'e bağlıdır; yeni thread'de boş olurdu ve denetim kaydına "anonim" yazılırdı.
+        // DelegatingSecurityContextRunnable, isteği atanı işle birlikte yeni thread'e taşır.
         try {
-            executor.execute(() -> {
+            executor.execute(new DelegatingSecurityContextRunnable(() -> {
                 try {
                     execute(run, active, permit, body);
                 } catch (RuntimeException e) {
                     // Kayıt zaten INTERRUPTED yapıldı (execute); burada yalnızca hatanın kendisi loglanır.
                     log.error("Arka plandaki çalıştırma #{} beklenmeyen bir hatayla bitti", run.id(), e);
                 }
-            });
+            }));
         } catch (RejectedExecutionException e) {
             // Yalnızca uygulama kapanırken olur: yeni iş kabul edilmez.
             activeRuns.remove(run.id());

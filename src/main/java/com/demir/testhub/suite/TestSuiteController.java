@@ -1,5 +1,9 @@
 package com.demir.testhub.suite;
 
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
+import com.demir.testhub.access.SignedIn;
 import com.demir.testhub.history.RunOrigin;
 import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.testrun.MultiProjectRunRequest;
@@ -24,6 +28,7 @@ import java.util.List;
  * Çalıştırma: POST /api/test-suites/{id}/run
  */
 @RestController
+@RequiresPermission(value = Permission.EDIT, on = AccessTarget.SUITE)
 @RequestMapping("/api/test-suites")
 public class TestSuiteController {
 
@@ -35,16 +40,19 @@ public class TestSuiteController {
         this.suiteRunService = suiteRunService;
     }
 
+    @SignedIn
     @GetMapping
     public List<TestSuiteResponse> list() {
         return testSuiteService.findAll();
     }
 
+    @RequiresPermission(value = Permission.VIEW, on = AccessTarget.SUITE)
     @GetMapping("/{id}")
     public TestSuiteResponse get(@PathVariable Long id) {
         return testSuiteService.findById(id);
     }
 
+    @RequiresPermission(value = Permission.EDIT, on = AccessTarget.ANY_PROJECT)
     @PostMapping
     public ResponseEntity<TestSuiteResponse> create(@Valid @RequestBody TestSuiteRequest request) {
         TestSuiteResponse created = testSuiteService.create(request);
@@ -76,6 +84,7 @@ public class TestSuiteController {
      *
      * ?trigger=CI (Faz 6b): çalıştırmayı bir CI işi başlattı; geçmişte "CI" diye görünür.
      */
+    @RequiresPermission(value = Permission.RUN, on = AccessTarget.SUITE)
     @PostMapping("/{id}/run")
     public ResponseEntity<?> run(@PathVariable Long id,
                                  @RequestParam(defaultValue = "false") boolean async,

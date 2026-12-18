@@ -1,5 +1,9 @@
 package com.demir.testhub.schedule;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.ProjectScope;
 import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
@@ -54,11 +58,13 @@ public class ScheduleService {
     private final EnvironmentService environmentService;
     private final AuditService auditService;
     private final ScheduleProperties properties;
+    private final AccessService accessService;
 
     public ScheduleService(RunScheduleRepository scheduleRepository, TestSuiteRepository testSuiteRepository,
                            TestSuiteService testSuiteService, ScenarioRepository scenarioRepository,
                            ScenarioService scenarioService, EnvironmentService environmentService,
-                           AuditService auditService, ScheduleProperties properties) {
+                           AuditService auditService, ScheduleProperties properties,
+                           AccessService accessService) {
         this.scheduleRepository = scheduleRepository;
         this.testSuiteRepository = testSuiteRepository;
         this.testSuiteService = testSuiteService;
@@ -67,6 +73,7 @@ public class ScheduleService {
         this.environmentService = environmentService;
         this.auditService = auditService;
         this.properties = properties;
+        this.accessService = accessService;
     }
 
     /** Zamanlayıcının çalıştıracağı iş: transaction bittikten sonra da kullanılabilen düz bir kopya. */
@@ -81,9 +88,12 @@ public class ScheduleService {
         }
     }
 
+    /** Yalnızca kullanıcının, dokunduğu TÜM API'leri görebildiği zamanlamalar. */
     @Transactional(readOnly = true)
     public List<ScheduleResponse> findAll() {
+        ProjectScope visible = accessService.visibleProjects();
         return scheduleRepository.findAllByOrderByName().stream()
+                .filter(s -> visible.covers(s.getEnvironments().keySet()))
                 .map(this::toResponse)
                 .toList();
     }
@@ -190,6 +200,12 @@ public class ScheduleService {
             throw new BadRequestException("Bir test seti ya da bir senaryo seçilmeli (ikisi birden değil)");
         }
         Variables.checkInput(request.variables());
+        // Zamanlayıcı bu işi sonradan kullanıcısız çalıştırır; yetki bu yüzden ŞİMDİ denetlenir.
+        if (request.suiteId() != null) {
+            accessService.require(AccessTarget.SUITE, request.suiteId(), Permission.EDIT);
+        } else {
+            accessService.require(AccessTarget.SCENARIO, request.scenarioId(), Permission.EDIT);
+        }
         TestSuite suite = null;
         Scenario scenario = null;
         List<Long> projectIds;

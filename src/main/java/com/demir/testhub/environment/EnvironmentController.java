@@ -1,5 +1,7 @@
 package com.demir.testhub.environment;
 
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,6 +24,7 @@ import java.util.List;
  * Sınıf seviyesindeki @RequestMapping'de {projectId} var; her metot onu @PathVariable ile alır.
  */
 @RestController
+@RequiresPermission(Permission.VIEW)
 @RequestMapping("/api/projects/{projectId}/environments")
 public class EnvironmentController {
 
@@ -44,6 +47,7 @@ public class EnvironmentController {
     }
 
     // POST /api/projects/1/environments → 201 + Location: /api/projects/1/environments/{yeniId}
+    @RequiresPermission(Permission.MANAGE)
     @PostMapping
     public ResponseEntity<EnvironmentResponse> create(@PathVariable Long projectId,
                                                       @Valid @RequestBody EnvironmentRequest request) {
@@ -56,6 +60,7 @@ public class EnvironmentController {
     }
 
     // PUT /api/projects/1/environments/3 → 200, yoksa 404, isim çakışırsa 409
+    @RequiresPermission(Permission.MANAGE)
     @PutMapping("/{id}")
     public EnvironmentResponse update(@PathVariable Long projectId, @PathVariable Long id,
                                       @Valid @RequestBody EnvironmentRequest request) {
@@ -63,6 +68,7 @@ public class EnvironmentController {
     }
 
     // DELETE /api/projects/1/environments/3 → 204, yoksa 404
+    @RequiresPermission(Permission.MANAGE)
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Long projectId, @PathVariable Long id) {
         environmentService.delete(projectId, id);

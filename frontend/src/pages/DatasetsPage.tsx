@@ -13,6 +13,7 @@ import {
   type DatasetSummary,
 } from '../api/datasets'
 import { isSecretName } from '../components/runVariables'
+import { useSession } from '../session/useSession'
 
 // "/datasets": veri setleri. Senaryoyu farklı girdilerle tekrar tekrar çalıştırmak için tablo: her satır bir
 // iterasyon, satırdaki değerler adımlarda {{data.sutunAdi}} olarak kullanılır. Örnek: aynı transfer senaryosu
@@ -74,6 +75,8 @@ function columnProblems(columns: string[]): string[] {
 }
 
 export default function DatasetsPage() {
+  // Veri setleri ortak. Bir API'de editör olmak yeter; başka API'lerin senaryolarında kullanılan seti backend korur.
+  const canEdit = useSession().canAny('EDIT')
   const [datasets, setDatasets] = useState<DatasetSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -261,7 +264,7 @@ export default function DatasetsPage() {
         <div className="card-body p-5">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="card-title text-lg">Tüm veri setleri</h2>
-            {!formOpen && (
+            {!formOpen && canEdit && (
               <button className="btn btn-outline-primary btn-sm inline-flex items-center gap-1" onClick={openNew}>
                 <Plus size={14} /> Yeni veri seti
               </button>
@@ -462,7 +465,7 @@ export default function DatasetsPage() {
                       <td className="text-sm text-muted">
                         {dataset.usedBy.length === 0 ? '—' : dataset.usedBy.join(', ')}
                       </td>
-                      <td className="pe-0 text-end whitespace-nowrap">
+                      <td className="pe-0 text-end whitespace-nowrap">{canEdit && <>
                         <button className="btn btn-text-primary btn-sm" onClick={() => void startEdit(dataset)}>
                           Düzenle
                         </button>
@@ -474,7 +477,7 @@ export default function DatasetsPage() {
                         >
                           Sil
                         </button>
-                      </td>
+                      </>}</td>
                     </tr>
                   ))}
                 </tbody>

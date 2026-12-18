@@ -1,5 +1,9 @@
 package com.demir.testhub.scenario;
 
+import com.demir.testhub.access.AccessTarget;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.RequiresPermission;
+import com.demir.testhub.access.SignedIn;
 import com.demir.testhub.history.RunOrigin;
 import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.testrun.MultiProjectRunRequest;
@@ -24,6 +28,7 @@ import java.util.List;
  * Çalıştırma: POST /api/scenarios/{id}/run
  */
 @RestController
+@RequiresPermission(value = Permission.EDIT, on = AccessTarget.SCENARIO)
 @RequestMapping("/api/scenarios")
 public class ScenarioController {
 
@@ -35,16 +40,19 @@ public class ScenarioController {
         this.scenarioRunService = scenarioRunService;
     }
 
+    @SignedIn
     @GetMapping
     public List<ScenarioResponse> list() {
         return scenarioService.findAll();
     }
 
+    @RequiresPermission(value = Permission.VIEW, on = AccessTarget.SCENARIO)
     @GetMapping("/{id}")
     public ScenarioResponse get(@PathVariable Long id) {
         return scenarioService.findById(id);
     }
 
+    @RequiresPermission(value = Permission.EDIT, on = AccessTarget.ANY_PROJECT)
     @PostMapping
     public ResponseEntity<ScenarioResponse> create(@Valid @RequestBody ScenarioRequest request) {
         ScenarioResponse created = scenarioService.create(request);
@@ -71,6 +79,7 @@ public class ScenarioController {
      * sonuç gövdedeki "passed" alanındadır.
      * İstek: {"environments": {"3": 7, "5": 12}, "variables": {...}}
      */
+    @RequiresPermission(value = Permission.RUN, on = AccessTarget.SCENARIO)
     @PostMapping("/{id}/run")
     public ResponseEntity<?> run(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean async,
                                  @RequestParam(defaultValue = "MANUAL") RunTrigger trigger,

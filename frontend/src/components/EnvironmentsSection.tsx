@@ -8,6 +8,7 @@ import {
 } from '../api/environments'
 import CredentialForm, { authTypeLabels } from './CredentialForm'
 import EnvironmentVariablesForm from './EnvironmentVariablesForm'
+import { useSession } from '../session/useSession'
 
 type Props = {
   projectId: number
@@ -23,6 +24,8 @@ type Props = {
 // - editingId === 5     → form 5 numaralı ortamı düzenliyor
 export default function EnvironmentsSection({ projectId, environments, onChanged }: Props) {
   const [error, setError] = useState<string | null>(null)
+  // Ortamları yalnızca API'nin yöneticisi değiştirir; diğer roller listeyi görür.
+  const canManage = useSession().can('MANAGE', projectId)
 
   // Form alanları
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -95,7 +98,7 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
 
         {error && <div className="alert alert-subtle-danger mb-4" role="alert">{error}</div>}
 
-        <form onSubmit={handleSubmit} className="mb-6 flex flex-wrap items-end gap-4">
+        {canManage && <form onSubmit={handleSubmit} className="mb-6 flex flex-wrap items-end gap-4">
           <div className="form-field w-full sm:w-48">
             <label htmlFor="environmentName" className="form-label">Ortam adı</label>
             <input
@@ -127,7 +130,7 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
           {editingId !== null && (
             <button type="button" className="btn btn-outline-neutral" onClick={resetForm}>Vazgeç</button>
           )}
-        </form>
+        </form>}
 
         {environments.length === 0 ? (
           <p className="mb-0 text-muted">Bu API'nin henüz ortamı yok.</p>
@@ -170,7 +173,7 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
                           + (environment.variables.length > 3 ? ` +${environment.variables.length - 3}` : '')}
                     </td>
                     <td className="text-muted">{new Date(environment.updatedAt).toLocaleString('tr-TR')}</td>
-                    <td className="pe-0 text-end">
+                    <td className="pe-0 text-end">{canManage && <>
                       <button className="btn btn-text-primary btn-sm" onClick={() => {
                         setVariablesEnvId(null)
                         setCredentialEnvId(environment.id)
@@ -189,7 +192,7 @@ export default function EnvironmentsSection({ projectId, environments, onChanged
                       <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(environment)}>
                         Sil
                       </button>
-                    </td>
+                    </>}</td>
                   </tr>
                 ))}
               </tbody>

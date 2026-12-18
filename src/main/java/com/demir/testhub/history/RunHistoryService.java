@@ -1,5 +1,8 @@
 package com.demir.testhub.history;
 
+import com.demir.testhub.access.AccessService;
+import com.demir.testhub.access.Permission;
+import com.demir.testhub.access.ProjectScope;
 import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
@@ -20,6 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * Çalıştırma geçmişi: kaydetme, okuma ve iptal.
@@ -46,14 +50,17 @@ public class RunHistoryService {
     private final JsonMapper jsonMapper;
     private final AuditService auditService;
     private final ActiveRuns activeRuns;
+    private final AccessService accessService;
 
     public RunHistoryService(RunRecordRepository runRecordRepository, ProjectRepository projectRepository,
-                             JsonMapper jsonMapper, AuditService auditService, ActiveRuns activeRuns) {
+                             JsonMapper jsonMapper, AuditService auditService, ActiveRuns activeRuns,
+                             AccessService accessService) {
         this.runRecordRepository = runRecordRepository;
         this.projectRepository = projectRepository;
         this.jsonMapper = jsonMapper;
         this.auditService = auditService;
         this.activeRuns = activeRuns;
+        this.accessService = accessService;
     }
 
     /**
@@ -201,6 +208,7 @@ public class RunHistoryService {
     public RunPageResponse list(Long projectId, RunKind kind, Long targetId, RunStatus status, int page, int size) {
         if (projectId != null) {
             requireProject(projectId);
+            accessService.require(List.of(projectId), Permission.VIEW);
         }
         if (targetId != null && kind == null) {
             throw new BadRequestException("targetId ile birlikte kind de verilmeli (TEST, SCENARIO ya da SUITE)");
@@ -213,7 +221,9 @@ public class RunHistoryService {
         }
 
         Pageable pageable = PageRequest.of(page, size, NEWEST_FIRST);
-        Page<RunRecord> records = runRecordRepository.search(projectId, kind, targetId, status, pageable);
+        ProjectScope visible = accessService.visibleProjects();
+        Page<RunRecord> records = runRecordRepository.search(projectId, kind, targetId, status,
+                visible.all(), visible.idsForQuery(), pageable);
         return new RunPageResponse(records.map(this::summary).getContent(), page, size,
                 records.getTotalElements(), records.getTotalPages());
     }
@@ -241,6 +251,8 @@ public class RunHistoryService {
         RunRecord previous = runRecordRepository.findPreviousWithSnapshot(record.getKind().name(),
                         record.getTargetId(), record.getStartedAt(), id)
                 .flatMap(runRecordRepository::findById)
+                // Önceki çalıştırma, kullanıcının göremediği bir API'ye de dokunmuş olabilir.
+                .filter(r -> accessService.visibleProjects().covers(r.getProjectIds()))
                 .orElse(null);
         return new RunSnapshotResponse(id, previous == null ? null : previous.getId(),
                 previous == null ? null : previous.getStartedAt(), snapshot);

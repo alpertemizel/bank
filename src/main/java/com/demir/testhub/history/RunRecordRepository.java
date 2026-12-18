@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Optional;
 
 /**
@@ -34,6 +35,12 @@ public interface RunRecordRepository extends JpaRepository<RunRecord, Long> {
      * Filtrelerin hepsi isteğe bağlı: null verilen filtre uygulanmaz.
      * ":projectId member of r.projectIds": çalıştırmanın dokunduğu projeler arasında bu proje var mı
      * (run_record_project tablosuna bakan bir alt sorguya çevrilir).
+     *
+     * Son koşul yetki: kullanıcı, çalıştırmanın dokunduğu API'lerin HEPSİNİ görebilmeli ("görmediği hiçbiri yok").
+     * Süzme burada, sorguda yapılır; Java'da sonradan yapılsa sayfa boyları ve toplam sayı yanlış çıkardı.
+     *
+     * @param all     sistem yöneticisi: yetki süzmesi yok
+     * @param visible görebildiği API'ler (bkz. ProjectScope.idsForQuery)
      */
     @Query("""
             select r from RunRecord r
@@ -41,9 +48,12 @@ public interface RunRecordRepository extends JpaRepository<RunRecord, Long> {
               and (:kind is null or r.kind = :kind)
               and (:targetId is null or r.targetId = :targetId)
               and (:status is null or r.status = :status)
+              and (:all = true or (r.projectIds is not empty and not exists (
+                    select 1 from RunRecord x join x.projectIds p where x.id = r.id and p not in :visible)))
             """)
     Page<RunRecord> search(@Param("projectId") Long projectId, @Param("kind") RunKind kind,
-                           @Param("targetId") Long targetId, @Param("status") RunStatus status, Pageable pageable);
+                           @Param("targetId") Long targetId, @Param("status") RunStatus status,
+                           @Param("all") boolean all, @Param("visible") Collection<Long> visible, Pageable pageable);
 
     /**
      * Açılışta önceki çalışmadan "RUNNING" kalan kayıtları INTERRUPTED yapar (bkz. RunHistoryService). V25'teki kısmi

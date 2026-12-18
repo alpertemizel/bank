@@ -23,6 +23,7 @@ import ScenarioRunResult from '../components/ScenarioRunResult'
 import SuiteRunResult from '../components/SuiteRunResult'
 import { useWorkspace } from '../components/useWorkspace'
 import { missingInputs, toRecord } from '../components/runVariables'
+import { useSession } from '../session/useSession'
 
 // Cron yazmayı bilmeyen için hazır seçenekler. Değer Spring'in 6 alanlı biçimi:
 // saniye dakika saat gün ay haftanın-günü.
@@ -63,9 +64,13 @@ type ShownRun = { kind: 'SUITE'; result: SuiteRunResponse } | { kind: 'SCENARIO'
 // Zamanlayıcı backend'de çalışır; bu ekran yalnızca zamanlamaları yönetir ve son durumlarını gösterir.
 export default function SchedulesPage() {
   const workspace = useWorkspace()
+  const { canAll } = useSession()
   const [schedules, setSchedules] = useState<Schedule[]>([])
-  const [suites, setSuites] = useState<TestSuite[]>([])
-  const [scenarios, setScenarios] = useState<Scenario[]>([])
+  // Yalnızca zamanlanabilecekler: içindeki her API'de düzenleme yetkisi olan setler ve senaryolar.
+  const [allSuites, setSuites] = useState<TestSuite[]>([])
+  const [allScenarios, setScenarios] = useState<Scenario[]>([])
+  const suites = allSuites.filter((s) => canAll('EDIT', s.projects.map((p) => p.id)))
+  const scenarios = allScenarios.filter((s) => canAll('EDIT', s.projects.map((p) => p.id)))
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -524,7 +529,7 @@ export default function SchedulesPage() {
               <p className="mb-0 text-muted">
                 {canCreate
                   ? 'Henüz zamanlama yok. Bir test setini ya da senaryoyu belirli saatlerde otomatik çalıştırmak için "Yeni zamanlama"ya basın.'
-                  : 'Zamanlama oluşturmak için önce bir test seti ya da senaryo gerekli (Test tanımları menüsü).'}
+                  : 'Zamanlama oluşturmak için düzenleyebildiğiniz bir test seti ya da senaryo gerekli (Test tanımları menüsü).'}
               </p>
             )
           ) : (
@@ -587,7 +592,7 @@ export default function SchedulesPage() {
                           )}
                         </td>
                         <td className="pe-0 text-end whitespace-nowrap">
-                          <button className="btn btn-text-primary btn-sm" onClick={() => toggle(schedule)}>
+                          {canAll('EDIT', schedule.environments.map((e) => e.projectId)) && <><button className="btn btn-text-primary btn-sm" onClick={() => toggle(schedule)}>
                             {schedule.enabled ? 'Kapat' : 'Aç'}
                           </button>
                           <button className="btn btn-text-primary btn-sm" onClick={() => startEdit(schedule)}>
@@ -595,7 +600,7 @@ export default function SchedulesPage() {
                           </button>
                           <button className="btn btn-text-danger btn-sm" onClick={() => handleDelete(schedule)}>
                             Sil
-                          </button>
+                          </button></>}
                         </td>
                       </tr>
                     )

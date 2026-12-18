@@ -35,6 +35,7 @@ import {
   variablesBefore,
 } from '../components/runVariables'
 import { useWorkspace } from '../components/useWorkspace'
+import { useSession } from '../session/useSession'
 
 // "/scenarios/yeni" ve "/scenarios/:id": senaryo tasarımcısı (Faz 7). Üç bölüm:
 //   solda palet      API'lerin testleri, bekleme ve değişken atama; akışa sürüklenir
@@ -52,6 +53,10 @@ function Designer({ scenarioId }: { scenarioId: string | undefined }) {
   const isNew = scenarioId === 'yeni'
   const navigate = useNavigate()
   const workspace = useWorkspace()
+  const { canAll, canAny } = useSession()
+  // Kayıtlı senaryonun API'leri; hepsinde düzenleme yetkisi yoksa ekran yalnızca görüntülemek içindir.
+  const [savedProjectIds, setSavedProjectIds] = useState<number[]>([])
+  const canEdit = isNew ? canAny('EDIT') : canAll('EDIT', savedProjectIds)
 
   const [datasets, setDatasets] = useState<DatasetSummary[]>([])
   const [loading, setLoading] = useState(!isNew)
@@ -85,6 +90,7 @@ function Designer({ scenarioId }: { scenarioId: string | undefined }) {
     getScenario(id)
       .then((s) => {
         setName(s.name)
+        setSavedProjectIds(s.projects.map((p) => p.id))
         setDescription(s.description ?? '')
         setSteps(fromScenario(s))
         setDefaults(toRows(s.defaultVariables))
@@ -234,11 +240,15 @@ function Designer({ scenarioId }: { scenarioId: string | undefined }) {
         <div className="flex flex-col items-end gap-1">
           <div className="flex gap-2">
             <Link to="/scenarios" className="btn btn-outline-neutral">Vazgeç</Link>
-            <button type="submit" className="btn btn-primary" disabled={saving || blockers.length > 0}>
-              {saving ? 'Kaydediliyor…' : 'Kaydet'}
-            </button>
+            {canEdit ? (
+              <button type="submit" className="btn btn-primary" disabled={saving || blockers.length > 0}>
+                {saving ? 'Kaydediliyor…' : 'Kaydet'}
+              </button>
+            ) : (
+              <span className="badge badge-subtle-neutral self-center">Yalnızca görüntüleme</span>
+            )}
           </div>
-          {blockers.length > 0 && steps.length > 0 && (
+          {canEdit && blockers.length > 0 && steps.length > 0 && (
             <p className="mb-0 max-w-md text-end text-xs text-danger">Kaydetmek için: {blockers.join('; ')}.</p>
           )}
         </div>

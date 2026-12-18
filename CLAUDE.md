@@ -33,6 +33,7 @@ npm run build            # tip kontrolü + üretim derlemesi
 node mock-bank\demo\setup-demo.mjs            # demo API + veri seti + senaryoyu kurar ve çalıştırır (--replace)
 
 # CI'dan çalıştırma (ayrıntılar: ci/README.md). Çıkış kodu: 0 geçti, 1 kaldı, 2 çalıştırılamadı
+# TESTHUB_TOKEN ortam değişkeni gerekir (Hesabım sayfasından)
 node ci\testhub-run.mjs --suite "Regresyon" --env DEV --junit testhub-report.xml
 ```
 
@@ -59,6 +60,20 @@ localhost); varsayılan SSRF ayarları değişmez. Ayrıntılar: `mock-bank/READ
 - `ddl-auto: validate`: tabloları Hibernate değil Flyway oluşturur. Entity tabloyla uyuşmazsa uygulama açılmaz.
 - Migration dosyaları `src/main/resources/db/migration/V<n>__aciklama.sql`.
 - **Çalışmış bir migration dosyası asla değiştirilmez**; her değişiklik yeni bir `V<n+1>` dosyasıdır.
+
+## Giriş ve yetkiler (RBAC)
+
+- Roller API (proje) bazında: İzleyici (görür) < Editör (yazar, çalıştırır) < Yönetici (ortam, kimlik bilgisi, üyeler).
+  Sistem yöneticisi (`app_user.admin`) hepsini yapar; API oluşturma/silme ve kullanıcı yönetimi yalnızca onda.
+- **Her yeni uç noktaya yetki anotasyonu yazılır** (`access` paketi: `@RequiresPermission`, `@RequiresSystemAdmin`,
+  `@SignedIn`, `@PublicEndpoint`). Yazılmazsa uç 403 döner, `AccessTests` de kalır.
+- Birden çok API'ye dokunan kayıtlarda (senaryo, set, zamanlama, çalıştırma) yetki HEPSİNDE aranır. Listeler
+  `AccessService.visibleProjects()` ile süzülür; istek gövdesinde gelen numaralar `AccessService.require` ile denetlenir.
+- Göremediği kayıt 404, gördüğü ama yapamadığı iş 403.
+- Arayüzdeki `useSession().can(...)` yalnızca düğme gizler; asıl denetim backend'dedir.
+- CI, `Authorization: Bearer` erişim anahtarıyla gelir: yalnızca görür ve çalıştırır.
+- Sunucuda ilk yönetici: `TESTHUB_ADMIN_USERNAME` / `TESTHUB_ADMIN_PASSWORD`; HTTPS arkasında `TESTHUB_COOKIE_SECURE=true`.
+- Testlerde istekler varsayılan olarak sistem yöneticisiyle atılır; başkası için `.with(TestUsers.as(user))`.
 
 ## Güvenlik kuralları (şartnameden)
 
