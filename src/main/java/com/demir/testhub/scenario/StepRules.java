@@ -27,6 +27,10 @@ import java.util.Set;
  *
  * Koşul her türde isteğe bağlı; boşsa adım her zaman çalışır. Her tür temizlik adımı da olabilir (bkz. checkPhases).
  *
+ * Girdi eşlemesi (Faz 7, bkz. StepInput) yalnızca test çalıştıran adımlarda; diğerlerinde yok sayılır. Adı değişken
+ * adı kuralına uyar ve adımda tekildir; değeri boş olmayan bir şablondur. Testin o adı gerçekten kullandığı
+ * ScenarioService.checkInputs'ta denetlenir (orada testin tam hali var).
+ *
  * Koşul, sorgulama koşulu ve atama formüllerinde {{env.x}} / {{secret.x}} kullanılamaz: bu formüller senaryo
  * düzeyinde, bir ortama bağlı olmadan hesaplanır (bekleme ve atama hiçbir servise gitmez; test adımının koşulu
  * istek gönderilmeden önce, sorgulama koşulu yanıt geldikten sonra hesaplanır).
@@ -44,6 +48,9 @@ final class StepRules {
     static final int MIN_POLL_INTERVAL_MS = 1_000;
     static final int MAX_POLL_INTERVAL_MS = 60_000;
     static final int MAX_POLL_TIMEOUT_MS = 300_000;
+
+    /** Girdi değerinin en uzun hali. */
+    static final int MAX_INPUT_VALUE_LENGTH = 1000;
 
     /** Atanan değişkenin adının en uzun hali (adım anahtarıyla aynı). */
     static final int MAX_NAME_LENGTH = 64;
@@ -73,7 +80,7 @@ final class StepRules {
                     throw new BadRequestException(where + ": test seçilmeli");
                 }
                 yield new ScenarioStep(request.testCaseId(), key, StepType.REQUEST, request.phase(), name, condition, null, null,
-                        null, null, null);
+                        null, null, null, inputs(request.inputs(), where));
             }
             case DELAY -> {
                 Integer delayMs = request.delayMs();
@@ -81,10 +88,11 @@ final class StepRules {
                     throw new BadRequestException(where + ": bekleme süresi 1 ile " + MAX_DELAY_MS
                             + " ms (60 sn) arasında olmalı");
                 }
-                yield new ScenarioStep(null, key, StepType.DELAY, request.phase(), name, condition, delayMs, null, null, null, null);
+                yield new ScenarioStep(null, key, StepType.DELAY, request.phase(), name, condition, delayMs, null, null, null, null,
+                        null);
             }
             case SET_VARIABLE -> new ScenarioStep(null, key, StepType.SET_VARIABLE, request.phase(), name, condition, null,
-                    assignments(request.assignments(), where), null, null, null);
+                    assignments(request.assignments(), where), null, null, null, null);
             case POLL -> poll(request, key, name, condition, where);
         };
     }
@@ -110,7 +118,50 @@ final class StepRules {
                     + " ms) kısa olamaz ve en fazla 5 dk (" + MAX_POLL_TIMEOUT_MS + " ms) olabilir");
         }
         return new ScenarioStep(request.testCaseId(), key, StepType.POLL, request.phase(), name, condition, null, null, until,
-                interval, timeout);
+                interval, timeout, inputs(request.inputs(), where));
+    }
+
+    /**
+     * Girdi eşlemelerini denetler; boşsa null (veritabanında NULL). Değerde {{env.x}} / {{secret.x}} olamaz: ortam
+     * değişkeni testin kendisinde kullanılır, eşleme senaryo düzeyindeki değerleri (veri seti, önceki adımlar,
+     * varsayılanlar) teste bağlamak içindir.
+     */
+    private static List<StepInput> inputs(List<StepInput> requested, String where) {
+        if (requested == null || requested.isEmpty()) {
+            return null;
+        }
+        Set<String> names = new HashSet<>();
+        List<StepInput> result = new ArrayList<>();
+        for (StepInput input : requested) {
+            String name = blankToNull(input.name());
+            if (name == null || name.length() > MAX_NAME_LENGTH || !Variables.NAME.matcher(name).matches()) {
+                throw new BadRequestException(where + ": geçersiz girdi adı '" + input.name()
+                        + "' (testin kullandığı düz değişken adı olmalı, ör. hesapNo)");
+            }
+            if (!names.add(name)) {
+                throw new BadRequestException(where + ": '" + name + "' girdisi iki kez eşlenmiş");
+            }
+            String value = blankToNull(input.value());
+            if (value == null) {
+                throw new BadRequestException(where + ": '" + name + "' girdisinin değeri boş. Bir değişken seçin "
+                        + "ya da sabit bir değer yazın.");
+            }
+            if (value.length() > MAX_INPUT_VALUE_LENGTH) {
+                throw new BadRequestException(where + ": '" + name + "' girdisinin değeri en fazla "
+                        + MAX_INPUT_VALUE_LENGTH + " karakter olabilir");
+            }
+            String field = where + ", " + name + " girdisi";
+            Variables.checkPlaceholders(value, field);
+            rejectEnvironmentRefs(value, field, "Ortam değişkenleri testin kendisinde kullanılır; girdi eşlemesi "
+                    + "veri seti, önceki adımlar ve varsayılan değişkenler içindir.");
+            result.add(new StepInput(name, value));
+        }
+        return List.copyOf(result);
+    }
+
+    /** Adımın girdi değerlerindeki başvurular; girdi yoksa boş. */
+    static List<VariableRef> inputRefs(ScenarioStep step) {
+        return step.inputList().stream().flatMap(i -> Placeholders.refsIn(i.value()).stream()).toList();
     }
 
     /**
@@ -188,12 +239,16 @@ final class StepRules {
         } catch (ExpressionException e) {
             throw new BadRequestException(where + ": " + e.getMessage());
         }
-        Placeholders.refsIn(formula).stream()
+        rejectEnvironmentRefs(formula, where, "Ortam değişkenleri yalnızca testin isteğinde ve doğrulamalarında "
+                + "kullanılabilir.");
+    }
+
+    private static void rejectEnvironmentRefs(String text, String where, String why) {
+        Placeholders.refsIn(text).stream()
                 .filter(ref -> ref.kind() == VariableRef.Kind.ENV || ref.kind() == VariableRef.Kind.SECRET)
                 .findFirst()
                 .ifPresent(ref -> {
-                    throw new BadRequestException(where + ": {{" + ref.raw() + "}} burada kullanılamaz. Ortam "
-                            + "değişkenleri yalnızca testin isteğinde ve doğrulamalarında kullanılabilir.");
+                    throw new BadRequestException(where + ": {{" + ref.raw() + "}} burada kullanılamaz. " + why);
                 });
     }
 

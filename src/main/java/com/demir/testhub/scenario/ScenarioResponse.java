@@ -47,10 +47,12 @@ public record ScenarioResponse(
      * @param condition   koşul formülü; null: her zaman çalışır
      * @param outputs     sonraki adımlara verdiği değerlerin adları ({{steps.key.ad}}): test adımında httpStatus ve
      *                    yanıttan çektikleri, atama adımında atadıkları
+     * @param inputs      test adımında girdi eşlemeleri (Faz 7); yoksa boş liste
      */
     public record Step(int position, String key, StepType type, StepPhase phase, String name, String displayName, String condition,
                        Long testCaseId, String testCaseName, String method, String path, Long projectId,
                        String projectName, Integer delayMs, List<Assignment> assignments, String untilCondition,
-                       Integer pollIntervalMs, Integer pollTimeoutMs, List<String> outputs) {
+                       Integer pollIntervalMs, Integer pollTimeoutMs, List<String> outputs,
+                       List<StepInput> inputs) {
     }
 }

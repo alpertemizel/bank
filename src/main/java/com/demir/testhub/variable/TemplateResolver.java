@@ -52,6 +52,20 @@ public final class TemplateResolver {
         };
     }
 
+    /**
+     * Şablonun değeri, türüyle: şablonun TAMAMI tek bir değişkense ("{{data.tutar}}") değişkenin kendi değeri
+     * (sayı sayı kalır); değilse doldurulmuş metin ("ACC-{{data.no}}" → "ACC-7"). Bulunamayan değişken missing'e
+     * eklenir; o zaman dönen değer kullanılmamalı.
+     */
+    public static TypedValue resolveValue(String template, Lookup lookup, Set<String> missing) {
+        VariableRef whole = Placeholders.whole(template.trim());
+        if (whole != null) {
+            TypedValue value = find(whole, lookup, missing);
+            return value == null ? TypedValue.text(template) : value;
+        }
+        return TypedValue.text(resolveText(template, lookup, missing));
+    }
+
     public static String resolveText(String text, Lookup lookup, Set<String> missing) {
         return Placeholders.replace(text, ref -> {
             TypedValue value = find(ref, lookup, missing);

@@ -24,6 +24,10 @@ export function runsTest(type: StepType): boolean {
 // "Değişken ata" adımında bir atama: formülün sonucu bu ada yazılır.
 export type Assignment = { name: string; formula: string }
 
+// Adım girdisi eşlemesi (Faz 7): testin {{name}} değişkenine bu adımda verilecek değer, bir şablon:
+// "{{steps.hesaplar.accountId}}", "{{data.hesap}}" ya da sabit "ACC-1001". Yalnızca o adımda geçerli.
+export type StepInput = { name: string; value: string }
+
 // Senaryonun bir adımı. position 1'den başlar.
 // key: adımın anahtarı; sonraki adımlar bu adımın çıktılarını {{steps.key.ad}} ile kullanır.
 // Test alanları (testCaseId … projectName) yalnızca test çalıştıran adımda (REQUEST, POLL) dolu; delayMs yalnızca
@@ -54,6 +58,8 @@ export type ScenarioStep = {
   // Sonraki adımlara verdiği değerlerin adları: test adımında httpStatus ve yanıttan çektikleri,
   // atama adımında atadıkları
   outputs: string[]
+  // Test adımında girdi eşlemeleri (Faz 7); yoksa boş
+  inputs: StepInput[]
 }
 
 // Bekleme adımının üst sınırı; backend StepRules.MAX_DELAY_MS ile aynı.
@@ -100,6 +106,8 @@ export type ScenarioStepRequest = {
   untilCondition: string | null
   pollIntervalMs: number | null
   pollTimeoutMs: number | null
+  // Yalnızca test adımında; boşsa null
+  inputs: StepInput[] | null
 }
 
 export type ScenarioRequest = {
@@ -117,11 +125,12 @@ export type ScenarioRequest = {
 export type StepStatus = 'PASSED' | 'FAILED' | 'SKIPPED' | 'AMBIGUOUS'
 
 // "Değişken ata" adımında bir atamanın sonucu. Değerler maskeli (sır adlı değişkende "****").
+// Test adımında (Faz 7) aynı biçimde girdi eşlemeleri: formula şablon, calculation null, value doldurulmuş hali.
 export type AssignedVariable = {
   name: string
   formula: string
-  // Formülün değerleri yazılmış hali: "1000.00 - 150"
-  calculation: string
+  // Formülün değerleri yazılmış hali: "1000.00 - 150"; girdi eşlemesinde null
+  calculation: string | null
   // Sonuç; hesaplanamadıysa null
   value: string | null
   error: string | null
@@ -235,6 +244,11 @@ const BASE = '/api/scenarios'
 
 export function listScenarios(): Promise<Scenario[]> {
   return request<Scenario[]>(BASE)
+}
+
+// Tek senaryo (tasarımcı düzenlemek için açar).
+export function getScenario(id: number): Promise<Scenario> {
+  return request<Scenario>(`${BASE}/${id}`)
 }
 
 export function createScenario(body: ScenarioRequest): Promise<Scenario> {

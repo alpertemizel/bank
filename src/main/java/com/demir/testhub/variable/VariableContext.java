@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Bir çalıştırmanın (veri setinde: bir iterasyonun) değişkenleri, kapsamlarına göre ayrı ayrı. Mimari belgedeki
@@ -23,6 +24,9 @@ public final class VariableContext {
     // Ortam id → değişkenleri. Çok projeli senaryoda her adım KENDİ ortamının değerlerini görür.
     private final Map<Long, EnvironmentValues> environments;
     private final RunInfo run;
+    // O an çalışan adımın girdi eşlemeleri (Faz 7, bkz. scenario.StepInput): yalnızca o adım boyunca geçerli, düz
+    // adlardan önce bakılır. Kopyalara geçmez; her adım kendininkini kurar (withStepInputs).
+    private final Map<String, TypedValue> stepInputs = new LinkedHashMap<>();
 
     private VariableContext(Map<String, TypedValue> vars, Map<String, TypedValue> data,
                             Map<String, Map<String, TypedValue>> steps, Map<Long, EnvironmentValues> environments,
@@ -89,7 +93,7 @@ public final class VariableContext {
         EnvironmentValues environment = environmentId == null ? EnvironmentValues.EMPTY
                 : environments.getOrDefault(environmentId, EnvironmentValues.EMPTY);
         return switch (ref.kind()) {
-            case PLAIN -> vars.get(ref.name());
+            case PLAIN -> stepInputs.containsKey(ref.name()) ? stepInputs.get(ref.name()) : vars.get(ref.name());
             case DATA -> data.get(ref.name());
             case STEP -> steps.getOrDefault(ref.stepKey(), Map.of()).get(ref.name());
             case ENV -> textOrNull(environment.plain().get(ref.name()));
@@ -104,6 +108,24 @@ public final class VariableContext {
     /** Yanıttan çekilen değişken (düz ad): bu adımın doğrulamalarında ve sonraki adımlarda {{ad}} ile kullanılır. */
     public void put(String name, TypedValue value) {
         vars.put(name, value);
+        // Test aynı adı yanıttan çektiyse artık çekilen değer geçerli (doğrulamalar yanıttakini görsün).
+        stepInputs.remove(name);
+    }
+
+    /**
+     * Bir adımı, girdi eşlemeleriyle çalıştırır: inputs yalnızca action sürerken {{ad}} olarak görünür, sonra
+     * kaldırılır (hata olsa da: finally). Sonraki adımlar bu değerleri görmez.
+     *
+     * Supplier: "değer üreten fonksiyon" (Java'nın hazır arayüzü); burada adımın kendisi.
+     */
+    public <T> T withStepInputs(Map<String, TypedValue> inputs, Supplier<T> action) {
+        stepInputs.clear();
+        stepInputs.putAll(inputs);
+        try {
+            return action.get();
+        } finally {
+            stepInputs.clear();
+        }
     }
 
     /** Bir adımın çektiği değişkenler: sonraki adımlarda {{steps.anahtar.ad}} ile kullanılır. */
@@ -119,6 +141,11 @@ public final class VariableContext {
     public List<String> secretValues() {
         List<String> values = new ArrayList<>();
         vars.forEach((name, value) -> {
+            if (SecretNames.isSecret(name)) {
+                values.add(value.text());
+            }
+        });
+        stepInputs.forEach((name, value) -> {
             if (SecretNames.isSecret(name)) {
                 values.add(value.text());
             }

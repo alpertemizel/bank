@@ -142,6 +142,14 @@ export function testInputs(testCase: VariableSource): string[] {
   return [...inputs]
 }
 
+// Testin kullandığı düz değişkenler ({{hesapNo}}), ilk geçtikleri sırayla: senaryo adımında eşlenebilecek girdiler.
+// Backend ScenarioService.checkInputs da bu listeye bakar.
+export function testPlainVariables(testCase: VariableSource): string[] {
+  return [
+    ...new Set([...requestRefs(testCase), ...assertionRefs(testCase)].filter((r) => r.kind === 'plain').map((r) => r.name)),
+  ]
+}
+
 // Kaydederken varsayılanı girilmesi gerekenler: istenen ve sır olmayan değişkenler (sırlar kaydedilemez).
 export function requiredDefaults(testCases: VariableSource[], chained: boolean): string[] {
   return collectInputs(testCases, chained).filter((name) => !isSecretName(name))
@@ -177,6 +185,8 @@ export type FlowStep = {
   untilCondition: string
   testCase: VariableSource | null
   assignments: { name: string; formula: string }[]
+  // Test adımında girdi eşlemeleri (Faz 7): testin {{name}}'ine bu adımda value şablonunun değeri verilir.
+  inputs: { name: string; value: string }[]
 }
 
 // Her test adımının otomatik çıktısı: yanıtın HTTP durum kodu (backend TestRunner.HTTP_STATUS).
@@ -202,8 +212,13 @@ function segmentsOf(step: FlowStep): Segment[] {
   const segments: Segment[] = [{ refs: refsIn(step.condition), produces: [], selfAllowed: false }]
   if ((step.type === 'REQUEST' || step.type === 'POLL') && step.testCase) {
     const extracted = step.testCase.extractions.map((e) => e.variable)
-    segments.push({ refs: requestRefs(step.testCase), produces: extracted, selfAllowed: false })
-    segments.push({ refs: assertionRefs(step.testCase), produces: [], selfAllowed: true })
+    // Girdi eşlemesi (Faz 7): önce eşleme değerlerinin başvuruları; testin eşlenen düz değişkenleri dışarıdan
+    // istenmez (değerleri eşlemeden gelir).
+    const mapped = new Set(step.inputs.map((i) => i.name))
+    const notMapped = (refs: VariableRef[]) => refs.filter((r) => !(r.kind === 'plain' && mapped.has(r.name)))
+    segments.push({ refs: step.inputs.flatMap((i) => refsIn(i.value)), produces: [], selfAllowed: false })
+    segments.push({ refs: notMapped(requestRefs(step.testCase)), produces: extracted, selfAllowed: false })
+    segments.push({ refs: notMapped(assertionRefs(step.testCase)), produces: [], selfAllowed: true })
   }
   if (step.type === 'POLL') {
     segments.push({ refs: refsIn(step.untilCondition), produces: [], selfAllowed: true })
@@ -270,6 +285,21 @@ export function stepRefProblems(steps: FlowStep[]): string[][] {
     ]
     for (const ref of formulaRefs.filter((r) => r.kind === 'env' || r.kind === 'secret')) {
       problems.push(`{{${ref.raw}}}: ortam değişkenleri koşulda, sorgulama koşulunda ve atamada kullanılamaz`)
+    }
+    // Girdi eşlemesi (backend StepRules.inputs ve ScenarioService.checkInputs ile aynı).
+    if ((step.type === 'REQUEST' || step.type === 'POLL') && step.testCase) {
+      const used = testPlainVariables(step.testCase)
+      for (const input of step.inputs) {
+        if (!used.includes(input.name)) problems.push(`'${input.name}' girdisini test kullanmıyor`)
+        if (input.value.trim() === '') problems.push(`'${input.name}' girdisinin değeri boş`)
+        for (const ref of refsIn(input.value)) {
+          if (ref.kind === 'env' || ref.kind === 'secret') {
+            problems.push(`{{${ref.raw}}}: ortam değişkenleri girdi eşlemesinde kullanılamaz (testin kendisinde kullanılır)`)
+          } else if (ref.kind === 'invalid') {
+            problems.push(`{{${ref.raw}}}: geçersiz değişken`)
+          }
+        }
+      }
     }
     return problems
   })

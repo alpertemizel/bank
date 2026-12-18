@@ -57,6 +57,8 @@ public record ScenarioRequest(
      *                  "untilCondition": "{{steps.durum.status}} == 'COMPLETED'",
      *                  "pollIntervalMs": 2000, "pollTimeoutMs": 60000}
      * Her türde isteğe bağlı: "name" (görünen ad), "condition" (formül; true değilse adım atlanır) ve "phase".
+     * Test adımlarında isteğe bağlı: "inputs" (girdi eşlemesi, ör. [{"name": "hesapNo",
+     * "value": "{{steps.hesaplar.accountId}}"}]).
      *
      * @param type  tür; gönderilmezse REQUEST (V20 öncesi istemciler)
      * @param phase bölüm (V23): MAIN ana adım, CLEANUP temizlik adımı (senaryo nasıl biterse bitsin en sonda çalışır).
@@ -90,7 +92,11 @@ public record ScenarioRequest(
 
             Integer pollIntervalMs,
 
-            Integer pollTimeoutMs
+            Integer pollTimeoutMs,
+
+            // Faz 7: test adımında testin değişkenlerine bu adıma özel değerler (bkz. StepInput).
+            @Size(max = 30, message = "Bir adımda en fazla 30 girdi eşlenebilir")
+            List<@NotNull(message = "Girdi boş olamaz") StepInput> inputs
     ) {
 
         public StepRequest {
@@ -101,7 +107,7 @@ public record ScenarioRequest(
         /** Test adımı, yalnızca test ve anahtar (kısa biçim ve testler için). */
         public static StepRequest request(Long testCaseId, String key) {
             return new StepRequest(StepType.REQUEST, StepPhase.MAIN, testCaseId, key, null, null, null, null, null,
-                    null, null);
+                    null, null, null);
         }
     }
 

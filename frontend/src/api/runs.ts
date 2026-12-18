@@ -3,7 +3,7 @@
 import { request } from './client'
 import type { ColumnType, DatasetRow } from './datasets'
 import type { CredentialSummary, EnvironmentVariable } from './environments'
-import type { Assignment, ScenarioRunResponse, StepPhase, StepType } from './scenarios'
+import type { Assignment, ScenarioRunResponse, StepInput, StepPhase, StepType } from './scenarios'
 import type { TestCase, TestRunResponse } from './testCases'
 import type { SuiteRunResponse } from './testSuites'
 
@@ -139,6 +139,8 @@ export type SnapshotStep = {
   untilCondition: string | null
   pollIntervalMs: number | null
   pollTimeoutMs: number | null
+  // Girdi eşlemeleri (Faz 7); eski kopyalarda yok ya da null
+  inputs?: StepInput[] | null
 }
 
 export type ScenarioDefinition = {

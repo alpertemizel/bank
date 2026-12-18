@@ -31,6 +31,7 @@ import java.util.List;
  * @param untilCondition sorgula adımında: true olunca sorgulama biter
  * @param pollIntervalMs sorgula adımında: iki sorgu arasındaki bekleme
  * @param pollTimeoutMs  sorgula adımında: en uzun toplam süre
+ * @param inputs         test adımında (V26): testin değişkenlerine bu adıma özel değerler (bkz. StepInput); yoksa null
  */
 @Embeddable
 public record ScenarioStep(
@@ -71,12 +72,21 @@ public record ScenarioStep(
         Integer pollIntervalMs,
 
         @Column(name = "poll_timeout_ms")
-        Integer pollTimeoutMs
+        Integer pollTimeoutMs,
+
+        @JdbcTypeCode(SqlTypes.JSON)
+        @Column(name = "inputs")
+        List<StepInput> inputs
 ) {
+
+    /** Girdi eşlemeleri; yoksa boş liste (null kontrolü her yerde tekrarlanmasın). */
+    public List<StepInput> inputList() {
+        return inputs == null ? List.of() : inputs;
+    }
 
     /** Test adımı (V20 öncesi tek tür); ana adım, koşulsuz, adsız. */
     public static ScenarioStep request(Long testCaseId, String stepKey) {
         return new ScenarioStep(testCaseId, stepKey, StepType.REQUEST, StepPhase.MAIN, null, null, null, null, null,
-                null, null);
+                null, null, null);
     }
 }

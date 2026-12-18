@@ -6,6 +6,7 @@ import DatasetsPage from './pages/DatasetsPage'
 import ProjectDetailPage from './pages/ProjectDetailPage'
 import ProjectsPage from './pages/ProjectsPage'
 import RunHistoryPage from './pages/RunHistoryPage'
+import ScenarioDesignerPage from './pages/ScenarioDesignerPage'
 import ScenariosPage from './pages/ScenariosPage'
 import SchedulesPage from './pages/SchedulesPage'
 import TestSuitesPage from './pages/TestSuitesPage'
@@ -24,6 +25,8 @@ export default function App() {
         <Route path="/projects/:projectId/:tab?" element={<ProjectDetailPage />} />
         {/* Test senaryoları menüsü: projeden bağımsız, birden çok projeyi birleştiren ekranlar. */}
         <Route path="/scenarios" element={<ScenariosPage />} />
+        {/* Senaryo tasarımcısı: /scenarios/yeni (yeni senaryo) ve /scenarios/12 (düzenleme). */}
+        <Route path="/scenarios/:scenarioId" element={<ScenarioDesignerPage />} />
         <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/test-suites" element={<TestSuitesPage />} />
         <Route path="/schedules" element={<SchedulesPage />} />

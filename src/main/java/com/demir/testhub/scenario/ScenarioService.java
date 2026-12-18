@@ -43,6 +43,8 @@ import java.util.TreeSet;
  *   proje de silinemez (ProjectService.delete → 409).
  * - Veri seti (V18): adımlar {{data.x}} kullanıyorsa senaryoya bu sütunları içeren bir veri seti bağlanmalı.
  * - Temizlik adımları (V23) en sonda durur; ana adımlar nasıl biterse bitsin çalışır (bkz. ScenarioRunService).
+ * - Girdi eşlemesi (V26, bkz. StepInput): eşlenen ad adımın testinde kullanılıyor olmalı; değerindeki başvurular
+ *   da diğer başvurular gibi denetlenir (önceki adım, veri seti sütunu, varsayılan değişken).
  * - Adım anahtarı (V19): her adımın senaryoda tekil bir anahtarı var. Bir adım {{steps.login.accessToken}}
  *   kullanıyorsa "login" anahtarlı adım ONDAN ÖNCE gelmeli ve testi accessToken'ı yanıttan çekmeli.
  *
@@ -121,9 +123,9 @@ public class ScenarioService {
             List<InputVariables.Segment> segments = new ArrayList<>();
             segments.add(new InputVariables.Segment(StepRules.conditionRefs(step), List.of()));
             switch (step.type()) {
-                case REQUEST -> segments.addAll(InputVariables.segmentsOf(testCase));
+                case REQUEST -> segments.addAll(testSegments());
                 case POLL -> {
-                    segments.addAll(InputVariables.segmentsOf(testCase));
+                    segments.addAll(testSegments());
                     // Bitme koşulu yanıttan sonra hesaplanır: testin çektiği değişkenleri kullanabilir.
                     segments.add(new InputVariables.Segment(StepRules.untilRefs(step), List.of()));
                 }
@@ -131,6 +133,23 @@ public class ScenarioService {
                         new InputVariables.Segment(Placeholders.refsIn(a.formula()), List.of(a.name()))));
                 case DELAY -> {
                 }
+            }
+            return segments;
+        }
+
+        /**
+         * Test adımının parçaları. Girdi eşlemesi varsa (Faz 7): önce eşleme değerlerinin başvuruları kullanılır;
+         * testin eşlenen düz değişkenleri ({{hesapNo}}) ise dışarıdan istenmez, değerleri eşlemeden gelir.
+         */
+        private List<InputVariables.Segment> testSegments() {
+            Set<String> mapped = new HashSet<>(step.inputList().stream().map(StepInput::name).toList());
+            List<InputVariables.Segment> segments = new ArrayList<>();
+            segments.add(new InputVariables.Segment(StepRules.inputRefs(step), List.of()));
+            for (InputVariables.Segment segment : InputVariables.segmentsOf(testCase)) {
+                List<VariableRef> refs = segment.refs().stream()
+                        .filter(ref -> !(ref.kind() == VariableRef.Kind.PLAIN && mapped.contains(ref.name())))
+                        .toList();
+                segments.add(new InputVariables.Segment(refs, segment.produces()));
             }
             return segments;
         }
@@ -288,6 +307,7 @@ public class ScenarioService {
         }
         List<ScenarioStep> steps = withKeys(requested, testCases);
         List<RunStep> runSteps = runSteps(steps, testCases);
+        checkInputs(runSteps);
         checkStepRefs(runSteps);
         StepRules.checkPollTests(runSteps);
 
@@ -389,6 +409,9 @@ public class ScenarioService {
             }
             switch (step.type()) {
                 case REQUEST, POLL -> {
+                    // Girdi değerleri istekten önce hesaplanır: adımın kendi çıktısını göremez.
+                    StepRules.inputRefs(step.step())
+                            .forEach(ref -> checkStepRef(ref, index, false, steps, indexByKey, seen, problems));
                     InputVariables.TestRefs refs = InputVariables.refsOf(step.testCase());
                     refs.request().forEach(ref -> checkStepRef(ref, index, false, steps, indexByKey, seen, problems));
                     refs.assertions().forEach(ref -> checkStepRef(ref, index, true, steps, indexByKey, seen, problems));
@@ -403,6 +426,35 @@ public class ScenarioService {
         }
         if (!problems.isEmpty()) {
             throw new BadRequestException("Adım çıktısı başvurusu geçersiz. " + String.join(" ", problems));
+        }
+    }
+
+    /**
+     * Girdi eşlemesindeki adlar adımın testinde kullanılıyor mu? Kullanılmayan bir ad büyük olasılıkla yazım hatası
+     * ya da sonradan değişmiş bir testtir; eşleme sessizce boşa gitmesin. Yalnızca kaydederken denetlenir: test
+     * sonradan değişirse kullanılmayan eşleme çalıştırmayı bozmaz, yalnızca etkisiz kalır.
+     */
+    static void checkInputs(List<RunStep> steps) {
+        List<String> problems = new ArrayList<>();
+        for (int i = 0; i < steps.size(); i++) {
+            RunStep step = steps.get(i);
+            if (!step.type().runsTest() || step.step().inputList().isEmpty()) {
+                continue;
+            }
+            Set<String> used = new LinkedHashSet<>();
+            InputVariables.refsOf(step.testCase()).all().stream()
+                    .filter(ref -> ref.kind() == VariableRef.Kind.PLAIN)
+                    .forEach(ref -> used.add(ref.name()));
+            for (StepInput input : step.step().inputList()) {
+                if (!used.contains(input.name())) {
+                    problems.add((i + 1) + ". adım ('" + step.displayName() + "'): testi {{" + input.name()
+                            + "}} değişkenini kullanmıyor"
+                            + (used.isEmpty() ? "; testin girdisi yok." : ". Testin girdileri: " + String.join(", ", used) + "."));
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new BadRequestException("Girdi eşlemesi geçersiz. " + String.join(" ", problems));
         }
     }
 
@@ -483,6 +535,8 @@ public class ScenarioService {
             case POLL -> " (#" + s.testCaseId() + ", " + s.untilCondition() + " olana kadar her " + s.pollIntervalMs()
                     + " ms, en fazla " + s.pollTimeoutMs() + " ms)";
         } + (s.condition() == null ? "" : " koşul: " + s.condition())
+                + (s.inputList().isEmpty() ? "" : " girdiler: " + String.join(", ",
+                s.inputList().stream().map(i -> i.name() + "=" + i.value()).toList()))
                 + (s.phase() == StepPhase.CLEANUP ? " [temizlik]" : "")).toList();
     }
 
@@ -522,7 +576,7 @@ public class ScenarioService {
                     testCase == null ? null : testCase.projectId(),
                     testCase == null ? null : projectNames.get(testCase.projectId()),
                     step.delayMs(), step.assignments(), step.untilCondition(), step.pollIntervalMs(),
-                    step.pollTimeoutMs(), run.outputs()));
+                    step.pollTimeoutMs(), run.outputs(), step.inputList()));
         }
         List<ProjectRef> projects = projectIds.stream()
                 .map(pid -> new ProjectRef(pid, projectNames.get(pid)))

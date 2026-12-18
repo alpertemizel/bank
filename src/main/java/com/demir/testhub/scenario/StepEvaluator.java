@@ -11,6 +11,8 @@ import com.demir.testhub.variable.VariableContext;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -109,6 +111,43 @@ final class StepEvaluator {
             }
         }
         return new Assigned(shownVariables, outputs, null);
+    }
+
+    /**
+     * Adımın girdi eşlemelerinin (Faz 7) hesaplanmış hali.
+     *
+     * @param shown  ekranda gösterilecek girdiler (maskeli); hata olduysa hatalı olan dahil
+     * @param values girdilerin değerleri, türleriyle, MASKESİZ: adım çalışırken {{ad}} olarak kullanılır
+     * @param error  null değilse bir girdi hesaplanamadı (tanımsız değişken); adım çalıştırılmaz, KALIR
+     */
+    record Inputs(List<AssignedVariable> shown, Map<String, TypedValue> values, String error) {
+
+        /** Sonuçta gösterilecek liste; girdi yoksa null (eski sonuçlarla aynı görünsün). */
+        List<AssignedVariable> shownOrNull() {
+            return shown.isEmpty() ? null : shown;
+        }
+    }
+
+    /**
+     * Girdi şablonlarını o anki değişkenlerle doldurur ("{{steps.hesaplar.accountId}}" → "ACC-1001"). Tek başına
+     * bir değişken olan şablon değerin türünü korur (sayı sayı kalır; JSON gövdede tırnaksız yazılır).
+     */
+    static Inputs inputs(List<StepInput> inputs, VariableContext context) {
+        List<AssignedVariable> shown = new ArrayList<>();
+        Map<String, TypedValue> values = new LinkedHashMap<>();
+        SecretMasker masker = masker(context);
+        for (StepInput input : inputs) {
+            Set<String> missing = new LinkedHashSet<>();
+            TypedValue value = TemplateResolver.resolveValue(input.value(), ref -> context.lookup(ref, null), missing);
+            if (!missing.isEmpty()) {
+                String error = "tanımsız değişken: " + String.join(", ", missing);
+                shown.add(new AssignedVariable(input.name(), input.value(), null, null, error));
+                return new Inputs(shown, values, input.name() + ": " + error);
+            }
+            values.put(input.name(), value);
+            shown.add(new AssignedVariable(input.name(), input.value(), null, display(input.name(), value, masker), null));
+        }
+        return new Inputs(shown, values, null);
     }
 
     // Bağlamdaki sırlar (sır adlı değişkenler, adım çıktıları, ortamların gizli değerleri) ile kurulan maskeleyici.

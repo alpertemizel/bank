@@ -245,7 +245,9 @@ function StepList({ steps, fallbackProjectId }: { steps: ScenarioStepResult[]; f
         </button>
         {open && step.variables && step.variables.length > 0 && (
           <div className="px-3 pb-3">
-            <AssignedVariables variables={step.variables} />
+            {step.type === 'REQUEST' || step.type === 'POLL'
+              ? <InputValues inputs={step.variables} />
+              : <AssignedVariables variables={step.variables} />}
           </div>
         )}
         {open && step.poll && (
@@ -326,6 +328,30 @@ function PollAttempts({ poll }: { poll: PollSummary }) {
         ))}
       </ol>
     </>
+  )
+}
+
+// Test adımının girdi eşlemeleri (Faz 7): testin değişkeni ← şablon = bu çalıştırmadaki değeri (maskeli).
+function InputValues({ inputs }: { inputs: AssignedVariable[] }) {
+  return (
+    <table className="table table-sm mb-0 text-sm">
+      <thead>
+        <tr>
+          <th scope="col" className="ps-0">Girdi</th>
+          <th scope="col">Kaynak</th>
+          <th scope="col">Değer</th>
+        </tr>
+      </thead>
+      <tbody>
+        {inputs.map((v) => (
+          <tr key={v.name}>
+            <td className="ps-0 font-mono">{`{{${v.name}}}`}</td>
+            <td className="font-mono text-muted">{v.formula}</td>
+            <td className={v.error ? 'text-danger' : 'font-mono font-semibold'}>{v.error ?? v.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }
 

@@ -280,6 +280,11 @@ function StepLine({ step, position, snapshot }: { step: SnapshotStep; position: 
           {step.condition}
         </span>
       )}
+      {(step.inputs ?? []).length > 0 && (
+        <span className="ms-9 flex basis-full flex-wrap gap-x-3 font-mono text-xs text-muted">
+          {(step.inputs ?? []).map((i) => <span key={i.name}>{`{{${i.name}}}`} ← {i.value}</span>)}
+        </span>
+      )}
     </div>
   )
 }

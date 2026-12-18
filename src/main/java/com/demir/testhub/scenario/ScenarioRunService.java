@@ -485,16 +485,22 @@ public class ScenarioRunService {
         return switch (step.type()) {
             case REQUEST -> {
                 TestCaseResponse testCase = step.testCase();
-                TestRunner.Outcome outcome = testRunner.run(testCase,
+                // Girdi eşlemesi (Faz 7): önce değerler hesaplanır, test yalnızca bu adımda onları {{ad}} olarak görür.
+                StepEvaluator.Inputs inputs = StepEvaluator.inputs(step.step().inputList(), context);
+                if (inputs.error() != null) {
+                    yield new Executed(view.result(StepStatus.FAILED, condition, "Girdi hesaplanamadı: " + inputs.error()
+                            + "; istek gönderilmedi.", null, inputs.shownOrNull(), null), false, null);
+                }
+                TestRunner.Outcome outcome = context.withStepInputs(inputs.values(), () -> testRunner.run(testCase,
                         environments.get(testCase.projectId()).environment(), context, regressionCheck, step.key(),
-                        deadline);
+                        deadline));
                 TestRunResponse response = outcome.response();
                 StepStatus status = response.passed() ? StepStatus.PASSED
                         : response.ambiguous() ? StepStatus.AMBIGUOUS : StepStatus.FAILED;
                 String message = status != StepStatus.AMBIGUOUS ? null
                         : step.phase() == StepPhase.CLEANUP ? "Sonuç belirsiz; temizlenip temizlenmediği bilinmiyor."
                         : "Sonuç belirsiz; kalan adımlar çalıştırılmadı (bilinmeyen bir duruma dayanırlardı).";
-                yield new Executed(view.result(status, condition, message, null, null, response),
+                yield new Executed(view.result(status, condition, message, null, inputs.shownOrNull(), response),
                         status == StepStatus.PASSED, null);
             }
             case DELAY -> {
@@ -510,10 +516,15 @@ public class ScenarioRunService {
             }
             case POLL -> {
                 TestCaseResponse testCase = step.testCase();
-                StepPoller.Polled polled = stepPoller.poll(step.step(), testCase,
-                        environments.get(testCase.projectId()).environment(), context, deadline, remaining);
+                StepEvaluator.Inputs inputs = StepEvaluator.inputs(step.step().inputList(), context);
+                if (inputs.error() != null) {
+                    yield new Executed(view.result(StepStatus.FAILED, condition, "Girdi hesaplanamadı: " + inputs.error()
+                            + "; sorgulanmadı.", null, inputs.shownOrNull(), null), false, null);
+                }
+                StepPoller.Polled polled = context.withStepInputs(inputs.values(), () -> stepPoller.poll(step.step(),
+                        testCase, environments.get(testCase.projectId()).environment(), context, deadline, remaining));
                 yield new Executed(view.result(polled.status(), condition, polled.message(), polled.durationMs(),
-                        null, polled.result(), polled.summary()), polled.status() == StepStatus.PASSED,
+                        inputs.shownOrNull(), polled.result(), polled.summary()), polled.status() == StepStatus.PASSED,
                         polled.stopReason());
             }
             case SET_VARIABLE -> {
