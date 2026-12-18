@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { listProjects, type Project } from '../api/projects'
 import { getRun, listRuns, type RunDetail, type RunKind, type RunPage } from '../api/runs'
+import RunSnapshotView from '../components/RunSnapshotView'
 import ScenarioRunResult from '../components/ScenarioRunResult'
 import StepProject from '../components/StepProject'
 import SuiteRunResult from '../components/SuiteRunResult'
@@ -273,9 +274,43 @@ export default function RunHistoryPage() {
   )
 }
 
+// Açılan kaydın iki görünümü: çalıştırmanın sonucu ve çalıştırmada kullanılan tanımlar (anlık görüntü, Faz 5a).
+// Tanım yalnızca sekmesi açılınca yüklenir; çoğu zaman sonuca bakmak yeter, kopyası da büyük olabilir.
+// Satır kapanıp başka bir satır açılınca bu bileşen yeniden kurulur; sekme yine "Sonuç"tan başlar.
+function RunDetailView({ detail }: { detail: RunDetail }) {
+  const [view, setView] = useState<'result' | 'snapshot'>('result')
+  const views = [
+    { key: 'result', label: 'Sonuç' },
+    { key: 'snapshot', label: 'Çalıştırılan tanım' },
+  ] as const
+  return (
+    <div className="px-1">
+      <div className="nav nav-underline mt-2 border-b border-subtle" role="tablist" aria-label="Ayrıntı görünümü">
+        {views.map((v) => (
+          <button
+            key={v.key}
+            type="button"
+            role="tab"
+            aria-selected={view === v.key}
+            className={`nav-link px-3 py-1.5 text-sm ${view === v.key ? 'active font-semibold' : 'text-muted'}`}
+            onClick={() => setView(v.key)}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+      {view === 'result' ? (
+        <RunResultView detail={detail} />
+      ) : (
+        <RunSnapshotView runId={detail.summary.id} kind={detail.kind} />
+      )}
+    </div>
+  )
+}
+
 // Açılan kaydın sonucu; türüne göre test, senaryo ya da test seti görünümü.
 // key: başka bir kayıt açılınca sonuç bileşeni sıfırdan kurulsun (açık adım/test seçimi taşınmasın).
-function RunDetailView({ detail }: { detail: RunDetail }) {
+function RunResultView({ detail }: { detail: RunDetail }) {
   if (detail.kind === 'TEST') {
     return (
       <TestRunResult

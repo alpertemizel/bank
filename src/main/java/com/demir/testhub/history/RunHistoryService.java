@@ -68,7 +68,12 @@ public class RunHistoryService {
                 run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(), run.durationMs(),
                 run.passed(), run.passedCount(), run.totalCount(), jsonMapper.writeValueAsString(run.result()),
                 run.trigger());
-        Long id = runRecordRepository.save(record).getId();
+        // saveAndFlush: INSERT hemen gönderilsin. Kopya satırı run_record'a yabancı anahtarla bağlı; çalıştırma
+        // satırı veritabanına yazılmadan kopyası yazılamaz.
+        Long id = runRecordRepository.saveAndFlush(record).getId();
+        if (run.snapshot() != null) {
+            runRecordRepository.insertSnapshot(id, jsonMapper.writeValueAsString(run.snapshot()));
+        }
         // Denetim kaydı tek projeye bağlanabilir: çalıştırma tek projeye dokunduysa o, yoksa proje yok (null).
         Long auditProjectId = run.projectIds().size() == 1 ? run.projectIds().iterator().next() : null;
         // Her kayıtlı çalıştırma denetim kaydına da düşer, aynı transaction'da. Ayrıntılı sonuç burada
@@ -126,6 +131,26 @@ public class RunHistoryService {
         RunRecord record = runRecordRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Çalıştırma kaydı bulunamadı: " + id));
         return new RunDetailResponse(RunSummaryResponse.from(record), record.getResult());
+    }
+
+    /**
+     * Çalıştırmanın anlık görüntüsü (V24) ve aynı hedefin bir önceki kopyalı çalıştırması. Ekran ikisini
+     * karşılaştırıp "önceki çalıştırmadan bu yana ne değişti?" sorusunu yanıtlar.
+     *
+     * @throws NotFoundException çalıştırma kaydı yoksa. Kayıt var ama kopyası yoksa (V24'ten önceki çalıştırma)
+     *                           hata değil: snapshot null döner.
+     */
+    @Transactional(readOnly = true)
+    public RunSnapshotResponse findSnapshot(Long id) {
+        RunRecord record = runRecordRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Çalıştırma kaydı bulunamadı: " + id));
+        String snapshot = runRecordRepository.findSnapshot(id).orElse(null);
+        RunRecord previous = runRecordRepository.findPreviousWithSnapshot(record.getKind().name(),
+                        record.getTargetId(), record.getStartedAt(), id)
+                .flatMap(runRecordRepository::findById)
+                .orElse(null);
+        return new RunSnapshotResponse(id, previous == null ? null : previous.getId(),
+                previous == null ? null : previous.getStartedAt(), snapshot);
     }
 
     /**

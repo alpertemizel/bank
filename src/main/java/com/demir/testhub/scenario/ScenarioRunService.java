@@ -18,6 +18,7 @@ import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.Variables;
 import com.demir.testhub.testrun.MultiProjectRunRequest;
+import com.demir.testhub.testrun.RunSnapshot;
 import com.demir.testhub.testrun.TestRunResponse;
 import com.demir.testhub.testrun.TestRunner;
 import com.demir.testhub.variable.EnvironmentValues;
@@ -118,6 +119,10 @@ public class ScenarioRunService {
         // {{env.x}} / {{secret.x}} seçilen ortamlarda tanımlı olmalı; değilse burada 400.
         Map<Long, EnvironmentValues> environmentValues = environmentVariableService.valuesFor(environments.values(),
                 InputVariables.environmentRefs(loaded.testCases()));
+        // Anlık görüntü (V24): denetimler geçti, ilk istek henüz gitmedi. Motorun aşağıda kullanacağı nesnelerin
+        // (adımlar, testler, veri seti, ortamlar, değişkenler) kendisinden kurulur; saklanan = çalışan.
+        RunSnapshot snapshot = RunSnapshot.of(ScenarioDefinition.of(loaded), loaded.testCases(), loaded.dataset(),
+                environments.values(), environmentValues, variables);
 
         Instant startedAt = Instant.now();
         List<RunStep> steps = loaded.steps();
@@ -157,7 +162,7 @@ public class ScenarioRunService {
         int totalCount = dataset == null ? summary.totalSteps() : summary.totalIterations();
         runHistoryService.record(NewRun.multiProject(runId, RunKind.SCENARIO, scenario.id(), scenario.name(),
                 environments.values(), startedAt, durationMs, summary.passed(), passedCount, totalCount, response,
-                trigger));
+                trigger, snapshot));
         return response.withRunId(runId);
     }
 

@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Optional;
 
 /**
  * run_record tablosuna erişim.
@@ -53,4 +54,33 @@ public interface RunRecordRepository extends JpaRepository<RunRecord, Long> {
     @Modifying
     @Query("delete from RunRecord r where r.startedAt < :cutoff")
     int deleteStartedBefore(@Param("cutoff") Instant cutoff);
+
+    // --- Anlık görüntü (run_snapshot, V24) ---
+    // Ayrı bir entity yok: kopya yalnızca bir kez yazılır (INSERT) ve bütün olarak okunur. Bunun için doğrudan SQL
+    // (nativeQuery) yeterli. CAST(... AS jsonb): metni JSONB sütununa yazar. PostgreSQL'in kısa yazımı "::jsonb"
+    // burada kullanılamıyor; Spring ":ad" biçimini parametre sanar.
+
+    @Modifying
+    @Query(value = "insert into run_snapshot (run_id, content) values (:runId, cast(:content as jsonb))",
+            nativeQuery = true)
+    void insertSnapshot(@Param("runId") long runId, @Param("content") String content);
+
+    /** Kopyanın JSON metni; kopya yoksa (V24'ten önceki çalıştırma) boş. */
+    @Query(value = "select cast(content as text) from run_snapshot where run_id = :runId", nativeQuery = true)
+    Optional<String> findSnapshot(@Param("runId") long runId);
+
+    /**
+     * Aynı testin/senaryonun/takımın, verilen çalıştırmadan hemen önceki ve kopyası olan çalıştırması. Sıra geçmiş
+     * listesiyle aynı: başlangıç zamanı, eşitse id. Yoksa boş.
+     */
+    @Query(value = """
+            select r.id from run_record r
+            join run_snapshot s on s.run_id = r.id
+            where r.kind = :kind and r.target_id = :targetId
+              and (r.started_at < :startedAt or (r.started_at = :startedAt and r.id < :runId))
+            order by r.started_at desc, r.id desc
+            limit 1
+            """, nativeQuery = true)
+    Optional<Long> findPreviousWithSnapshot(@Param("kind") String kind, @Param("targetId") long targetId,
+                                            @Param("startedAt") Instant startedAt, @Param("runId") long runId);
 }

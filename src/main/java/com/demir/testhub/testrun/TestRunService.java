@@ -3,6 +3,7 @@ package com.demir.testhub.testrun;
 import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.environment.EnvironmentVariableService;
+import com.demir.testhub.environment.ProjectEnvironment;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
@@ -54,10 +55,14 @@ public class TestRunService {
 
     public TestRunResponse run(Long projectId, Long testCaseId, TestRunRequest request) {
         TestCaseResponse testCase = testCaseService.findById(projectId, testCaseId);
-        Environment environment = environmentService.getEnvironment(projectId, request.environmentId());
+        ProjectEnvironment selected = environmentService.getProjectEnvironment(projectId, request.environmentId());
+        Environment environment = selected.environment();
         Variables.checkInput(request.variables());
         Map<Long, EnvironmentValues> environmentValues = environmentVariableService.valuesFor(
                 Map.of(projectId, environment.getId()), InputVariables.environmentRefs(List.of(testCase)));
+        // Anlık görüntü (V24): motora verilecek testin, ortamın ve değişkenlerin kendisinden; bkz. RunSnapshot.
+        RunSnapshot snapshot = RunSnapshot.of(null, List.of(testCase), null, List.of(selected), environmentValues,
+                request.variables());
         TestRunResponse result;
         long runId;
         // Yer yoksa 429; varsa test bitince (hata fırlasa bile) yer kendiliğinden boşalır.
@@ -71,7 +76,7 @@ public class TestRunService {
         long durationMs = Duration.between(result.startedAt(), Instant.now()).toMillis();
         runHistoryService.record(NewRun.singleProject(runId, projectId, RunKind.TEST, testCase.id(), testCase.name(),
                 environment.getId(), environment.getName(), result.startedAt(), durationMs, result.passed(),
-                result.passed() ? 1 : 0, 1, result, RunTrigger.MANUAL));
+                result.passed() ? 1 : 0, 1, result, RunTrigger.MANUAL, snapshot));
         return result.withRunId(runId);
     }
 }

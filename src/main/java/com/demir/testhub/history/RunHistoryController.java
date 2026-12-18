@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   GET /api/runs?kind=SUITE&page=1             → takım çalıştırmaları, 2. sayfa
  *   GET /api/runs?kind=TEST&targetId=7          → 7 numaralı testin geçmişi
  *   GET /api/runs/42                            → 42 numaralı çalıştırmanın tüm sonucu
+ *   GET /api/runs/42/snapshot                   → 42 numaralı çalıştırmanın kullandığı tanımlar (anlık görüntü)
  */
 @RestController
 @RequestMapping("/api/runs")
@@ -43,5 +44,11 @@ public class RunHistoryController {
     @GetMapping("/{id}")
     public RunDetailResponse get(@PathVariable Long id) {
         return runHistoryService.findById(id);
+    }
+
+    /** Çalıştırmada kullanılan tanımların kopyası (V24) ve karşılaştırma için önceki çalıştırmanın numarası. */
+    @GetMapping("/{id}/snapshot")
+    public RunSnapshotResponse snapshot(@PathVariable Long id) {
+        return runHistoryService.findSnapshot(id);
     }
 }

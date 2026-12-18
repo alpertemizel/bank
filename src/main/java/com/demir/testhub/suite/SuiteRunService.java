@@ -13,6 +13,7 @@ import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
 import com.demir.testhub.testcase.Variables;
 import com.demir.testhub.testrun.MultiProjectRunRequest;
+import com.demir.testhub.testrun.RunSnapshot;
 import com.demir.testhub.testrun.TestRunResponse;
 import com.demir.testhub.testrun.TestRunner;
 import com.demir.testhub.variable.EnvironmentValues;
@@ -86,6 +87,9 @@ public class SuiteRunService {
         // {{env.x}} / {{secret.x}} seçilen ortamlarda tanımlı olmalı; değilse burada 400.
         Map<Long, EnvironmentValues> environmentValues = environmentVariableService.valuesFor(environments.values(),
                 InputVariables.environmentRefs(testCases));
+        // Anlık görüntü (V24): motorun aşağıda kullanacağı nesnelerin kendisinden; bkz. RunSnapshot.
+        RunSnapshot snapshot = RunSnapshot.of(SuiteDefinition.of(loaded), testCases, null, environments.values(),
+                environmentValues, variables);
 
         Instant startedAt = Instant.now();
         List<TestRunResponse> results = new ArrayList<>();
@@ -124,7 +128,8 @@ public class SuiteRunService {
         SuiteRunResponse response = new SuiteRunResponse(suite.id(), suite.name(),
                 EnvironmentChoice.from(environments.values()), startedAt, durationMs, passed, passedTests, total, stopReason, results, null);
         runHistoryService.record(NewRun.multiProject(runId, RunKind.SUITE, suite.id(), suite.name(),
-                environments.values(), startedAt, durationMs, passed, passedTests, total, response, trigger));
+                environments.values(), startedAt, durationMs, passed, passedTests, total, response, trigger,
+                snapshot));
         return response.withRunId(runId);
     }
 }

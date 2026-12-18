@@ -162,6 +162,17 @@ public class EnvironmentService {
                 .orElseThrow(() -> new NotFoundException("Ortam bulunamadı: " + id));
     }
 
+    /**
+     * getEnvironment gibi (aynı 404'ler), ama projenin adıyla birlikte. Tek test çalıştırmasının anlık görüntüsü
+     * ortamı senaryodaki gibi "PayHub: DEV" diye gösterir. Proje adı LAZY ilişkiden okunduğu için transaction
+     * içinde okunmalı; döndükten sonra okunsa hata verirdi.
+     */
+    @Transactional(readOnly = true)
+    public ProjectEnvironment getProjectEnvironment(Long projectId, Long id) {
+        Environment environment = getEnvironment(projectId, id);
+        return new ProjectEnvironment(projectId, environment.getProject().getName(), environment);
+    }
+
     // Locale.ROOT: dilden bağımsız büyük harf. Türkçe ayarlı bir makinede "uat".toUpperCase()
     // "UAT" yerine noktalı "İ" içeren sonuçlar üretebilir (ör. "test-i" → "TEST-İ"); ROOT bunu önler.
     private static String normalizeName(String name) {

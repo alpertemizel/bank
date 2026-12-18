@@ -21,6 +21,9 @@ import java.util.stream.Collectors;
  * @param passedCount geçen test/adım sayısı (tek testte 0 ya da 1)
  * @param result      ekrana dönen sonuç nesnesi; ZATEN MASKELİ olmalı
  * @param trigger     çalıştırmayı kim başlattı (kullanıcı ya da zamanlayıcı)
+ * @param snapshot    çalıştırmanın anlık görüntüsü (testrun.RunSnapshot, V24): kullanılan tanımların kopyası.
+ *                    result gibi "Object": history paketi onun yapısını bilmez, JSON'a çevirip saklar. SIR
+ *                    İÇERMEMELİ. null ise kopya saklanmaz.
  */
 public record NewRun(
         long id,
@@ -37,16 +40,17 @@ public record NewRun(
         int passedCount,
         int totalCount,
         Object result,
-        RunTrigger trigger
+        RunTrigger trigger,
+        Object snapshot
 ) {
 
     /** Tek projeli çalıştırma (tek test). */
     public static NewRun singleProject(long id, Long projectId, RunKind kind, Long targetId, String targetName,
                                        Long environmentId, String environmentName, Instant startedAt,
                                        long durationMs, boolean passed, int passedCount, int totalCount,
-                                       Object result, RunTrigger trigger) {
+                                       Object result, RunTrigger trigger, Object snapshot) {
         return new NewRun(id, projectId, Set.of(projectId), kind, targetId, targetName, environmentId, environmentName,
-                startedAt, durationMs, passed, passedCount, totalCount, result, trigger);
+                startedAt, durationMs, passed, passedCount, totalCount, result, trigger, snapshot);
     }
 
     /**
@@ -56,12 +60,12 @@ public record NewRun(
     public static NewRun multiProject(long id, RunKind kind, Long targetId, String targetName,
                                       Collection<ProjectEnvironment> environments, Instant startedAt,
                                       long durationMs, boolean passed, int passedCount, int totalCount,
-                                      Object result, RunTrigger trigger) {
+                                      Object result, RunTrigger trigger, Object snapshot) {
         Set<Long> projectIds = environments.stream().map(ProjectEnvironment::projectId)
                 .collect(Collectors.toUnmodifiableSet());
         Long environmentId = environments.size() == 1 ? environments.iterator().next().environmentId() : null;
         return new NewRun(id, null, projectIds, kind, targetId, targetName, environmentId,
                 ProjectEnvironment.summary(environments), startedAt, durationMs, passed, passedCount, totalCount,
-                result, trigger);
+                result, trigger, snapshot);
     }
 }
