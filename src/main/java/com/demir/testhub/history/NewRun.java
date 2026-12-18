@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
  *                   Senaryo/takımda null; çalıştırma birden çok projeye dokunabilir.
  * @param projectIds çalıştırmanın dokunduğu projeler (geçmiş ve dashboard proje filtresi bunu kullanır)
  * @param totalCount toplam test/adım/iterasyon sayısı; ilerleme ("3/7") ve geçmiş listesi ("5/7") bunu kullanır
- * @param trigger    çalıştırmayı kim başlattı (kullanıcı ya da zamanlayıcı)
+ * @param origin     çalıştırmayı kim başlattı, hangi çalıştırmanın tekrarı
  * @param snapshot   çalıştırmanın anlık görüntüsü (testrun.RunSnapshot, V24): kullanılan tanımların kopyası.
  *                   SIR İÇERMEMELİ. null ise kopya saklanmaz.
  */
@@ -35,16 +35,16 @@ public record NewRun(
         String environmentName,
         Instant startedAt,
         int totalCount,
-        RunTrigger trigger,
+        RunOrigin origin,
         Object snapshot
 ) {
 
     /** Tek projeli çalıştırma (tek test). */
     public static NewRun singleProject(long id, Long projectId, RunKind kind, Long targetId, String targetName,
                                        Long environmentId, String environmentName, Instant startedAt,
-                                       int totalCount, RunTrigger trigger, Object snapshot) {
+                                       int totalCount, RunOrigin origin, Object snapshot) {
         return new NewRun(id, projectId, Set.of(projectId), kind, targetId, targetName, environmentId, environmentName,
-                startedAt, totalCount, trigger, snapshot);
+                startedAt, totalCount, origin, snapshot);
     }
 
     /**
@@ -53,12 +53,12 @@ public record NewRun(
      */
     public static NewRun multiProject(long id, RunKind kind, Long targetId, String targetName,
                                       Collection<ProjectEnvironment> environments, Instant startedAt,
-                                      int totalCount, RunTrigger trigger, Object snapshot) {
+                                      int totalCount, RunOrigin origin, Object snapshot) {
         Set<Long> projectIds = environments.stream().map(ProjectEnvironment::projectId)
                 .collect(Collectors.toUnmodifiableSet());
         Long environmentId = environments.size() == 1 ? environments.iterator().next().environmentId() : null;
         return new NewRun(id, null, projectIds, kind, targetId, targetName, environmentId,
-                ProjectEnvironment.summary(environments), startedAt, totalCount, trigger, snapshot);
+                ProjectEnvironment.summary(environments), startedAt, totalCount, origin, snapshot);
     }
 
     /** Denetim kaydı tek projeye bağlanabilir: çalıştırma tek projeye dokunduysa o, yoksa proje yok (null). */

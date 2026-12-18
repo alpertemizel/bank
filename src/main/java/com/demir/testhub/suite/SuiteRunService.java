@@ -9,9 +9,9 @@ import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
 import com.demir.testhub.history.RunLauncher;
+import com.demir.testhub.history.RunOrigin;
 import com.demir.testhub.history.RunOutcome;
 import com.demir.testhub.history.RunStartedResponse;
-import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
@@ -77,25 +77,31 @@ public class SuiteRunService {
         this.runLauncher = runLauncher;
     }
 
-    /** Kullanıcının ekrandan/API'den başlattığı çalıştırma. */
-    public SuiteRunResponse run(Long suiteId, MultiProjectRunRequest request) {
-        return run(suiteId, request, RunTrigger.MANUAL);
-    }
-
     /**
      * Takımı çalıştırır ve sonucunu döner.
      *
-     * @param trigger zamanlayıcı SCHEDULE verir; geçmişte ve denetim kaydında öyle görünür.
+     * @param origin zamanlayıcı SCHEDULE verir; geçmişte ve denetim kaydında öyle görünür.
      *                Kurallar (404, 400, 429, süre sınırı) iki durumda da aynıdır.
      */
-    public SuiteRunResponse run(Long suiteId, MultiProjectRunRequest request, RunTrigger trigger) {
-        Prepared prepared = prepare(suiteId, request, trigger);
+    public SuiteRunResponse run(Long suiteId, MultiProjectRunRequest request, RunOrigin origin) {
+        Prepared prepared = prepare(testSuiteService.load(suiteId), request, origin);
         return runLauncher.runAndWait(prepared.run(), prepared.permit(), "test", active -> execute(prepared, active));
     }
 
     /** Takımı arka planda başlatır; sonucu GET /api/runs/{runId} ile izlenir. */
-    public RunStartedResponse start(Long suiteId, MultiProjectRunRequest request) {
-        Prepared prepared = prepare(suiteId, request, RunTrigger.MANUAL);
+    public RunStartedResponse start(Long suiteId, MultiProjectRunRequest request, RunOrigin origin) {
+        return startLoaded(testSuiteService.load(suiteId), request, origin);
+    }
+
+    /**
+     * Takımın yalnızca verilen testlerini arka planda başlatır ("kalanları yeniden çalıştır", Faz 6b). Testler
+     * birbirinden bağımsız olduğu için bir kısmını çalıştırmak anlamlı; senaryoda adımlar birbirine bağlı, orada yok.
+     *
+     * @param loaded TestSuiteService.Loaded.only ile süzülmüş takım
+     */
+    public RunStartedResponse startLoaded(TestSuiteService.Loaded loaded, MultiProjectRunRequest request,
+                                          RunOrigin origin) {
+        Prepared prepared = prepare(loaded, request, origin);
         return runLauncher.runInBackground(prepared.run(), prepared.permit(), "test",
                 active -> execute(prepared, active));
     }
@@ -106,8 +112,7 @@ public class SuiteRunService {
                             Map<Long, EnvironmentValues> environmentValues, Map<String, String> variables) {
     }
 
-    private Prepared prepare(Long suiteId, MultiProjectRunRequest request, RunTrigger trigger) {
-        TestSuiteService.Loaded loaded = testSuiteService.load(suiteId);
+    private Prepared prepare(TestSuiteService.Loaded loaded, MultiProjectRunRequest request, RunOrigin origin) {
         Map<Long, ProjectEnvironment> environments =
                 environmentService.resolveSelection(loaded.projectIds(), request.environments());
         Variables.checkInput(request.variables());
@@ -127,7 +132,7 @@ public class SuiteRunService {
             long runId = runHistoryService.reserveId();
             TestSuiteResponse suite = loaded.suite();
             NewRun run = NewRun.multiProject(runId, RunKind.SUITE, suite.id(), suite.name(), environments.values(),
-                    Instant.now(), testCases.size(), trigger, snapshot);
+                    Instant.now(), testCases.size(), origin, snapshot);
             return new Prepared(run, permit, suite, environments, testCases, environmentValues, variables);
         } catch (RuntimeException e) {
             permit.close();

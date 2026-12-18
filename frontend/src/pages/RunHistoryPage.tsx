@@ -1,9 +1,9 @@
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, RefreshCw, RotateCcw } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { listProjects, type Project } from '../api/projects'
-import { cancelRun, getRun, listRuns, missingResultMessage, type RunDetail, type RunKind, type RunPage, type RunSummary } from '../api/runs'
+import { cancelRun, getRun, junitUrl, listRuns, missingResultMessage, rerunRun, type RunDetail, type RunKind, type RunPage, type RunSummary } from '../api/runs'
 import RunSnapshotView from '../components/RunSnapshotView'
 import ScenarioRunResult from '../components/ScenarioRunResult'
 import StepProject from '../components/StepProject'
@@ -37,6 +37,8 @@ export default function RunHistoryPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<RunDetail | null>(null)
+  // Yeniden çalıştırma isteği gönderiliyor; çift tıklamayla iki çalıştırma başlamasın.
+  const [rerunning, setRerunning] = useState(false)
   // Manuel "Yenile" düğmesi için: arttıkça liste tekrar yüklenir.
   const [reloadCount, setReloadCount] = useState(0)
   // Tablo kaydırma kutusunun görünen genişliği. Ayrıntı satırı tablonun içinde ama tablo ekrandan genişse
@@ -146,10 +148,27 @@ export default function RunHistoryPage() {
     }
   }
 
+  // "Yeniden çalıştır": yeni bir kayıt oluşur, asıl kayıt değişmez. Yeni kayıt listenin başında ve açık gelir;
+  // sürdüğü için liste kendiliğinden yenilenir, bitince sonucu yüklenir (yukarıdaki iki useEffect).
+  async function rerun(id: number, onlyFailed: boolean) {
+    setRerunning(true)
+    try {
+      const started = await rerunRun(id, onlyFailed)
+      setDetail(await getRun(started.runId))
+      setPage(0)
+      setReloadCount((c) => c + 1)
+      setError(null)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setRerunning(false)
+    }
+  }
+
   return (
     <>
       <h1 className="mb-1 text-2xl font-bold">Çalıştırma geçmişi</h1>
-      <p className="text-muted">Elle başlatılan ve zamanlanmış çalıştırmalar; en yeni üstte.</p>
+      <p className="text-muted">Elle, zamanlanmış olarak ya da CI'dan başlatılan çalıştırmalar; en yeni üstte.</p>
 
       {/* Sekmeler: role="tablist" ekran okuyucuya bunun bir sekme grubu olduğunu söyler. */}
       <div className="nav nav-underline mt-6 border-b border-subtle" role="tablist" aria-label="Geçmiş türü">
@@ -242,6 +261,15 @@ export default function RunHistoryPage() {
                               {run.trigger === 'SCHEDULE' && (
                                 <span className="badge badge-subtle-info ms-2 font-normal" title="Zamanlayıcı başlattı">zamanlanmış</span>
                               )}
+                              {run.trigger === 'CI' && (
+                                <span className="badge badge-subtle-info ms-2 font-normal" title="Bir CI işi (pipeline) başlattı">CI</span>
+                              )}
+                              {run.rerunOf !== null && (
+                                <span className="badge badge-subtle-neutral ms-2 font-normal"
+                                  title={run.partial ? `#${run.rerunOf} çalıştırmasındaki testlerin yalnızca bir kısmı yeniden çalıştı` : `#${run.rerunOf} yeniden çalıştırıldı`}>
+                                  {run.partial ? 'kalanlar' : 'tekrar'} · #{run.rerunOf}
+                                </span>
+                              )}
                             </td>
                             <td>
                               <div className="flex flex-wrap gap-1">
@@ -264,6 +292,10 @@ export default function RunHistoryPage() {
                                 {/* sticky left-0: tablo yana kaydırılsa bile ayrıntı görünen alanda kalır. */}
                                 <div className="sticky left-0 whitespace-normal pb-4"
                                   style={boxWidth === null ? undefined : { width: boxWidth }}>
+                                  {run.status !== 'RUNNING' && detail.summary.status !== 'RUNNING' && (
+                                    <RunActions run={detail.summary} busy={rerunning}
+                                      onRerun={(onlyFailed) => void rerun(run.id, onlyFailed)} />
+                                  )}
                                   <RunDetailView detail={detail} />
                                 </div>
                               </td>
@@ -331,6 +363,31 @@ function RunStatusCell({ run, onCancel }: { run: RunSummary; onCancel: () => voi
       <span className={`badge ${run.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}>{run.passed ? 'GEÇTİ' : 'KALDI'}</span>
       {counts}
     </>
+  )
+}
+
+// Biten çalıştırmayla yapılabilecekler (Faz 6b): yeniden çalıştırmak ve JUnit raporunu indirmek.
+function RunActions({ run, busy, onRerun }: { run: RunSummary; busy: boolean; onRerun: (onlyFailed: boolean) => void }) {
+  // Yalnızca test setinde: testler bağımsız. Senaryoda adımlar birbirine bağlı, ortasından başlanamaz.
+  const failed = run.kind === 'SUITE' ? run.totalCount - run.passedCount : 0
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 px-1">
+      <span className="me-auto text-sm text-muted">Çalıştırma #{run.id}</span>
+      {failed > 0 && (
+        <button type="button" className="btn btn-primary btn-sm inline-flex items-center gap-1" disabled={busy}
+          onClick={() => onRerun(true)} title="Geçmeyen testleri, aynı ortam ve değişkenlerle yeniden çalıştırır">
+          <RotateCcw size={14} aria-hidden /> Kalanları çalıştır ({failed})
+        </button>
+      )}
+      <button type="button" className="btn btn-outline-neutral btn-sm inline-flex items-center gap-1" disabled={busy}
+        onClick={() => onRerun(false)} title="Aynı ortam ve değişkenlerle, testlerin güncel haliyle baştan çalıştırır">
+        <RotateCcw size={14} aria-hidden /> Yeniden çalıştır
+      </button>
+      <a className="btn btn-outline-neutral btn-sm inline-flex items-center gap-1" href={junitUrl(run.id)} download
+        title="CI araçlarının okuduğu test raporu biçimi">
+        <Download size={14} aria-hidden /> JUnit XML
+      </a>
+    </div>
   )
 }
 

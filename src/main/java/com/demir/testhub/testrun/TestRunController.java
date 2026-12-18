@@ -1,5 +1,7 @@
 package com.demir.testhub.testrun;
 
+import com.demir.testhub.history.RunOrigin;
+import com.demir.testhub.history.RunTrigger;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -31,10 +33,12 @@ public class TestRunController {
     @PostMapping("/api/projects/{projectId}/test-cases/{testCaseId}/run")
     public ResponseEntity<?> run(@PathVariable Long projectId, @PathVariable Long testCaseId,
                                  @RequestParam(defaultValue = "false") boolean async,
+                                 @RequestParam(defaultValue = "MANUAL") RunTrigger trigger,
                                  @Valid @RequestBody TestRunRequest request) {
+        RunOrigin origin = RunOrigin.requested(trigger);
         if (async) {
-            return testRunService.start(projectId, testCaseId, request).accepted();
+            return testRunService.start(projectId, testCaseId, request, origin).accepted();
         }
-        return ResponseEntity.ok(testRunService.run(projectId, testCaseId, request));
+        return ResponseEntity.ok(testRunService.run(projectId, testCaseId, request, origin));
     }
 }

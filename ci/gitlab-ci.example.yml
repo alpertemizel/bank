@@ -1,0 +1,25 @@
+# ÖRNEK: TestHub test setini GitLab pipeline'ında çalıştırma. Test edilen API'nin deposundaki .gitlab-ci.yml'a
+# uyarlanır; testhub-run.mjs de o depoya kopyalanır. Ayrıntılar: ci/README.md
+
+stages:
+  - deploy
+  - test
+
+api-regression:
+  stage: test
+  image: node:22-alpine
+  variables:
+    # Runner'ın erişebildiği TestHub adresi (GitLab > Settings > CI/CD > Variables'ta da tanımlanabilir).
+    TESTHUB_URL: "http://testhub.demir.local:8080"
+  script:
+    - node ci/testhub-run.mjs --suite "Regresyon" --env TEST --junit testhub-report.xml --timeout 15
+  # Betiğin süresinden uzun olmalı: önce betik süreyi doldurup çalıştırmayı iptal etsin.
+  timeout: 20 minutes
+  # İş iptal edilirse betik SIGTERM alır ve TestHub'daki çalıştırmayı da iptal eder.
+  interruptible: true
+  artifacts:
+    # when: always → testler kalınca da rapor yüklensin; asıl o zaman gerekli.
+    when: always
+    expire_in: 1 week
+    reports:
+      junit: testhub-report.xml

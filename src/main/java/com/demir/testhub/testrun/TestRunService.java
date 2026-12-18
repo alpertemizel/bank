@@ -9,9 +9,9 @@ import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
 import com.demir.testhub.history.RunLauncher;
+import com.demir.testhub.history.RunOrigin;
 import com.demir.testhub.history.RunOutcome;
 import com.demir.testhub.history.RunStartedResponse;
-import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.testcase.InputVariables;
 import com.demir.testhub.testcase.TestCaseResponse;
@@ -63,14 +63,14 @@ public class TestRunService {
     }
 
     /** Testi çalıştırır ve sonucunu döner. */
-    public TestRunResponse run(Long projectId, Long testCaseId, TestRunRequest request) {
-        Prepared prepared = prepare(projectId, testCaseId, request);
+    public TestRunResponse run(Long projectId, Long testCaseId, TestRunRequest request, RunOrigin origin) {
+        Prepared prepared = prepare(projectId, testCaseId, request, origin);
         return runLauncher.runAndWait(prepared.run(), prepared.permit(), "test", active -> execute(prepared, active));
     }
 
     /** Testi arka planda başlatır; sonucu GET /api/runs/{runId} ile izlenir. */
-    public RunStartedResponse start(Long projectId, Long testCaseId, TestRunRequest request) {
-        Prepared prepared = prepare(projectId, testCaseId, request);
+    public RunStartedResponse start(Long projectId, Long testCaseId, TestRunRequest request, RunOrigin origin) {
+        Prepared prepared = prepare(projectId, testCaseId, request, origin);
         return runLauncher.runInBackground(prepared.run(), prepared.permit(), "test",
                 active -> execute(prepared, active));
     }
@@ -80,7 +80,7 @@ public class TestRunService {
                             Map<Long, EnvironmentValues> environmentValues, Map<String, String> variables) {
     }
 
-    private Prepared prepare(Long projectId, Long testCaseId, TestRunRequest request) {
+    private Prepared prepare(Long projectId, Long testCaseId, TestRunRequest request, RunOrigin origin) {
         TestCaseResponse testCase = testCaseService.findById(projectId, testCaseId);
         ProjectEnvironment selected = environmentService.getProjectEnvironment(projectId, request.environmentId());
         Environment environment = selected.environment();
@@ -95,7 +95,7 @@ public class TestRunService {
         try {
             long runId = runHistoryService.reserveId();
             NewRun run = NewRun.singleProject(runId, projectId, RunKind.TEST, testCase.id(), testCase.name(),
-                    environment.getId(), environment.getName(), Instant.now(), 1, RunTrigger.MANUAL, snapshot);
+                    environment.getId(), environment.getName(), Instant.now(), 1, origin, snapshot);
             return new Prepared(run, permit, testCase, environment, environmentValues, request.variables());
         } catch (RuntimeException e) {
             permit.close();

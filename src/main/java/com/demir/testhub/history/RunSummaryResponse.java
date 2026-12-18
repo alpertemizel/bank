@@ -8,7 +8,9 @@ import java.util.List;
  *
  * @param projectIds    çalıştırmanın dokunduğu projeler (çok projeli senaryo/takımda birden çok)
  * @param environmentId ortam silindiyse ya da birden çok ortam kullanıldıysa null; adı environmentName'de kalır
- * @param trigger       elle mi çalıştırıldı, zamanlayıcı mı başlattı
+ * @param trigger       elle mi çalıştırıldı, zamanlayıcı mı, CI mı başlattı
+ * @param rerunOf       tekrar edilen çalıştırmanın numarası; tekrar değilse (ya da asıl kayıt silindiyse) null
+ * @param partial       test setinin yalnızca kalan testleri çalıştı; sonuç bütün seti anlatmaz
  * @param status        sürüyor mu, bitti mi, iptal mi edildi (V25, Faz 6a)
  * @param progress      yalnızca süren (RUNNING) çalıştırmada dolu; diğerlerinde null
  */
@@ -26,6 +28,8 @@ public record RunSummaryResponse(
         int passedCount,
         int totalCount,
         RunTrigger trigger,
+        Long rerunOf,
+        boolean partial,
         RunStatus status,
         Progress progress
 ) {
@@ -49,6 +53,6 @@ public record RunSummaryResponse(
                 record.getKind(), record.getTargetId(), record.getTargetName(),
                 record.getEnvironmentId(), record.getEnvironmentName(), record.getStartedAt(), record.getDurationMs(),
                 record.isPassed(), record.getPassedCount(), record.getTotalCount(), record.getTrigger(),
-                record.getStatus(), progress);
+                record.getRerunOf(), record.isPartial(), record.getStatus(), progress);
     }
 }

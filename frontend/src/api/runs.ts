@@ -9,8 +9,8 @@ import type { SuiteRunResponse } from './testSuites'
 
 export type RunKind = 'TEST' | 'SCENARIO' | 'SUITE'
 
-// Çalıştırmayı kim başlattı: kullanıcı (MANUAL) ya da zamanlayıcı (SCHEDULE).
-export type RunTrigger = 'MANUAL' | 'SCHEDULE'
+// Çalıştırmayı kim başlattı: kullanıcı (MANUAL), zamanlayıcı (SCHEDULE) ya da bir CI işi (CI, Faz 6b).
+export type RunTrigger = 'MANUAL' | 'SCHEDULE' | 'CI'
 
 // Çalıştırmanın yaşam döngüsü (Faz 6a): RUNNING → COMPLETED (geçti/kaldı passed'da) | CANCELLED | INTERRUPTED.
 export type RunStatus = 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'INTERRUPTED'
@@ -46,6 +46,10 @@ export type RunSummary = {
   passedCount: number
   totalCount: number
   trigger: RunTrigger
+  // Tekrar edilen çalıştırmanın numarası (Faz 6b); tekrar değilse ya da asıl kayıt silindiyse null.
+  rerunOf: number | null
+  // Test setinin yalnızca kalan testleri çalıştı; sonuç bütün seti anlatmaz.
+  partial: boolean
   status: RunStatus
   // Yalnızca süren (RUNNING) çalıştırmada dolu.
   progress: RunProgress | null
@@ -87,6 +91,17 @@ export async function getRun(id: number): Promise<RunDetail> {
 // Süren çalıştırmayı iptal eder. Hemen durmaz: sürmekte olan istek biter, kalan adımlar çalıştırılmaz.
 export function cancelRun(id: number): Promise<RunSummary> {
   return request<RunSummary>(`/api/runs/${id}/cancel`, { method: 'POST' })
+}
+
+// Çalıştırmayı aynı ortam ve değişkenlerle, testlerin güncel haliyle yeniden başlatır (arka planda).
+// onlyFailed: yalnızca test setinde; geçmeyen testler.
+export function rerunRun(id: number, onlyFailed: boolean): Promise<RunStarted> {
+  return request<RunStarted>(`/api/runs/${id}/rerun?onlyFailed=${onlyFailed}`, { method: 'POST' })
+}
+
+// JUnit XML raporunun adresi. Dosya inmesi için fetch gerekmez; düz bir link yeter (backend "attachment" der).
+export function junitUrl(id: number): string {
+  return `/api/runs/${id}/junit`
 }
 
 // Çalıştırma bitene (RUNNING'den çıkana) kadar durumunu sorar ve bitmiş halini döner.

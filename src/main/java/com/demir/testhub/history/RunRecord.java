@@ -104,6 +104,13 @@ public class RunRecord implements Persistable<Long> {
     @Column(name = "triggered_by", nullable = false, length = 20)
     private RunTrigger trigger;
 
+    // V27 (Faz 6b): bu çalıştırma hangisinin tekrarı (asıl kayıt silinirse null) ve yalnızca kalan testler mi çalıştı.
+    @Column(name = "rerun_of", updatable = false)
+    private Long rerunOf;
+
+    @Column(name = "partial", nullable = false, updatable = false)
+    private boolean partial;
+
     protected RunRecord() {
     }
 
@@ -140,7 +147,9 @@ public class RunRecord implements Persistable<Long> {
     public static RunRecord running(NewRun run) {
         RunRecord record = new RunRecord(run.id(), run.projectId(), run.projectIds(), run.kind(), run.targetId(),
                 run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(), 0, false, 0,
-                run.totalCount(), null, run.trigger());
+                run.totalCount(), null, run.origin().trigger());
+        record.rerunOf = run.origin().rerunOf();
+        record.partial = run.origin().partial();
         record.status = RunStatus.RUNNING;
         return record;
     }
@@ -229,6 +238,14 @@ public class RunRecord implements Persistable<Long> {
 
     public RunTrigger getTrigger() {
         return trigger;
+    }
+
+    public Long getRerunOf() {
+        return rerunOf;
+    }
+
+    public boolean isPartial() {
+        return partial;
     }
 
     public RunStatus getStatus() {

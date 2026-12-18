@@ -4,7 +4,7 @@ import com.demir.testhub.common.BadRequestException;
 import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
 import com.demir.testhub.common.TooManyRequestsException;
-import com.demir.testhub.history.RunTrigger;
+import com.demir.testhub.history.RunOrigin;
 import com.demir.testhub.scenario.ScenarioRunResponse;
 import com.demir.testhub.scenario.ScenarioRunService;
 import com.demir.testhub.suite.SuiteRunResponse;
@@ -76,12 +76,12 @@ public class ScheduleRunner {
             Long runId;
             String stopReason;
             if (claim.suiteId() != null) {
-                SuiteRunResponse result = suiteRunService.run(claim.suiteId(), request, RunTrigger.SCHEDULE);
+                SuiteRunResponse result = suiteRunService.run(claim.suiteId(), request, RunOrigin.SCHEDULE);
                 passed = result.passed();
                 runId = result.runId();
                 stopReason = result.stopReason();
             } else {
-                ScenarioRunResponse result = scenarioRunService.run(claim.scenarioId(), request, RunTrigger.SCHEDULE);
+                ScenarioRunResponse result = scenarioRunService.run(claim.scenarioId(), request, RunOrigin.SCHEDULE);
                 passed = result.passed();
                 runId = result.runId();
                 stopReason = result.stopReason();

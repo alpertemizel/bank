@@ -31,6 +31,9 @@ npm run build            # tip kontrolü + üretim derlemesi
 .\mvnw -f mock-bank\pom.xml test              # Docker gerekmez
 .\mvnw spring-boot:run "-Dspring-boot.run.profiles=mock-bank"   # TestHub, localhost'a izinli
 node mock-bank\demo\setup-demo.mjs            # demo API + veri seti + senaryoyu kurar ve çalıştırır (--replace)
+
+# CI'dan çalıştırma (ayrıntılar: ci/README.md). Çıkış kodu: 0 geçti, 1 kaldı, 2 çalıştırılamadı
+node ci\testhub-run.mjs --suite "Regresyon" --env DEV --junit testhub-report.xml
 ```
 
 ## Mock Banka

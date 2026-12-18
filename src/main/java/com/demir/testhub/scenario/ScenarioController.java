@@ -1,5 +1,7 @@
 package com.demir.testhub.scenario;
 
+import com.demir.testhub.history.RunOrigin;
+import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.testrun.MultiProjectRunRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -71,12 +73,15 @@ public class ScenarioController {
      */
     @PostMapping("/{id}/run")
     public ResponseEntity<?> run(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean async,
+                                 @RequestParam(defaultValue = "MANUAL") RunTrigger trigger,
                                  @Valid @RequestBody MultiProjectRunRequest request) {
         // ?async=true (Faz 6a): beklemeden 202 + {"runId": 42, "status": "RUNNING"}; sonuç GET /api/runs/42.
         // Doğrulama hataları (404/400) ve sınır (429) yine hemen döner.
+        // ?trigger=CI (Faz 6b): çalıştırmayı bir CI işi başlattı; geçmişte "CI" diye görünür.
+        RunOrigin origin = RunOrigin.requested(trigger);
         if (async) {
-            return scenarioRunService.start(id, request).accepted();
+            return scenarioRunService.start(id, request, origin).accepted();
         }
-        return ResponseEntity.ok(scenarioRunService.run(id, request));
+        return ResponseEntity.ok(scenarioRunService.run(id, request, origin));
     }
 }

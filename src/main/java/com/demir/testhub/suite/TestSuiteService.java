@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -60,6 +61,11 @@ public class TestSuiteService {
             return List.copyOf(new LinkedHashSet<>(testCases.stream().map(TestCaseResponse::projectId).toList()));
         }
 
+        /** Yalnızca verilen testler, takımdaki sırayla (kalanları yeniden çalıştırmak için, Faz 6b). */
+        public Loaded only(Collection<Long> testCaseIds) {
+            return new Loaded(suite, testCases.stream().filter(t -> testCaseIds.contains(t.id())).toList());
+        }
+
         /**
          * Testlerin başlayacağı değişkenler: önce takımın varsayılanları, üstüne verilenler (verilen kazanır).
          * Takımın dışarıdan istediği bir değişken yine de yoksa 400: takım hiç başlamaz, eksik baştan söylenir.
@@ -70,7 +76,9 @@ public class TestSuiteService {
         public Map<String, String> startingVariables(Map<String, String> given, String context) {
             Map<String, String> variables = new LinkedHashMap<>(suite.defaultVariables());
             variables.putAll(given);
-            List<String> missing = InputVariables.missing(suite.inputVariables(), variables);
+            // Çalışacak testlerden hesaplanır (suite.inputVariables değil): yalnızca bir kısmı çalışıyorsa diğer
+            // testlerin istediği bir sır (ör. token) boşuna sorulmasın.
+            List<String> missing = InputVariables.missing(InputVariables.ofSuite(testCases), variables);
             if (!missing.isEmpty()) {
                 throw new BadRequestException(context + ": " + String.join(", ", missing));
             }

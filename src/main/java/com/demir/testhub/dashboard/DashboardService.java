@@ -57,6 +57,10 @@ public class DashboardService {
     //
     // Yalnızca TAMAMLANAN çalıştırmalar sayılır (V25, Faz 6a): süren çalıştırmanın henüz sonucu yok; iptal edilen ya
     // da yarıda kalan bir çalıştırma ise bir "geçti/kaldı" kararı değil, sayılsa başarı oranını haksız yere düşürürdü.
+    //
+    // Yalnızca kalan testlerin tekrarı (partial, V27) çalıştırma sayılarına ve setin son durumuna girmez (aşağıdaki
+    // "NOT partial"lar): 2 testin geçmesi 50 testlik setin geçtiği anlamına gelmez. Testlerin kendi sonuçlarına
+    // (TEST_RESULTS) girer; düzelen test dashboard'da "geçiyor" görünür.
     private static final String RUNS = """
             runs AS (
                 SELECT r.* FROM run_record r
@@ -184,7 +188,8 @@ public class DashboardService {
         record Runs(long total, long passed) {
         }
         Runs runs = p.bind(jdbc.sql("WITH " + RUNS + """
-                        SELECT count(*) AS total, count(*) FILTER (WHERE passed) AS passed FROM runs
+                        SELECT count(*) AS total, count(*) FILTER (WHERE passed) AS passed
+                        FROM runs WHERE NOT partial
                         """))
                 .query((rs, n) -> new Runs(rs.getLong("total"), rs.getLong("passed")))
                 .single();
@@ -211,7 +216,7 @@ public class DashboardService {
                         SELECT (started_at AT TIME ZONE :zone)::date AS day,
                                count(*) FILTER (WHERE passed) AS passed,
                                count(*) FILTER (WHERE NOT passed) AS failed
-                        FROM runs GROUP BY day
+                        FROM runs WHERE NOT partial GROUP BY day
                         """))
                 .param("zone", p.zone())
                 .query(rs -> {
@@ -299,6 +304,7 @@ public class DashboardService {
                                    row_number() OVER (PARTITION BY r.kind, r.target_id
                                                       ORDER BY r.started_at DESC, r.id DESC) AS rn
                             FROM run_record r WHERE r.kind IN ('SCENARIO', 'SUITE') AND r.status = 'COMPLETED'
+                              AND NOT r.partial
                         )
                         SELECT t.kind, t.id, t.name, r.id AS run_id, r.started_at, r.passed,
                                r.passed_count, r.total_count, r.triggered_by
@@ -320,7 +326,7 @@ public class DashboardService {
         Map<String, long[]> period = new HashMap<>();
         p.bind(jdbc.sql("WITH " + RUNS + """
                         SELECT kind, target_id, count(*) AS runs, count(*) FILTER (WHERE passed) AS passed
-                        FROM runs WHERE kind IN ('SCENARIO', 'SUITE')
+                        FROM runs WHERE kind IN ('SCENARIO', 'SUITE') AND NOT partial
                         GROUP BY kind, target_id
                         """))
                 .query(rs -> {

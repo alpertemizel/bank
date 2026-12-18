@@ -10,10 +10,10 @@ import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
 import com.demir.testhub.history.RunLauncher;
+import com.demir.testhub.history.RunOrigin;
 import com.demir.testhub.history.RunOutcome;
 import com.demir.testhub.history.RunProgress;
 import com.demir.testhub.history.RunStartedResponse;
-import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.scenario.ScenarioRunResponse.IterationResult;
 import com.demir.testhub.scenario.ScenarioRunResponse.StepResult;
@@ -116,24 +116,20 @@ public class ScenarioRunService {
         this.runLauncher = runLauncher;
     }
 
-    public ScenarioRunResponse run(Long scenarioId, MultiProjectRunRequest request) {
-        return run(scenarioId, request, RunTrigger.MANUAL);
-    }
-
     /**
      * Senaryoyu çalıştırır ve sonucunu döner (bkz. RunLauncher.runAndWait).
      *
-     * @param trigger elle (MANUAL) mi, zamanlayıcıdan (SCHEDULE) mı; geçmişte görünür.
+     * @param origin elle mi, zamanlayıcıdan mı, CI'dan mı; geçmişte görünür.
      */
-    public ScenarioRunResponse run(Long scenarioId, MultiProjectRunRequest request, RunTrigger trigger) {
-        Prepared prepared = prepare(scenarioId, request, trigger);
+    public ScenarioRunResponse run(Long scenarioId, MultiProjectRunRequest request, RunOrigin origin) {
+        Prepared prepared = prepare(scenarioId, request, origin);
         return runLauncher.runAndWait(prepared.run(), prepared.permit(), prepared.unit(),
                 active -> execute(prepared, active));
     }
 
     /** Senaryoyu arka planda başlatır (Faz 6a); sonucu GET /api/runs/{runId} ile izlenir. */
-    public RunStartedResponse start(Long scenarioId, MultiProjectRunRequest request) {
-        Prepared prepared = prepare(scenarioId, request, RunTrigger.MANUAL);
+    public RunStartedResponse start(Long scenarioId, MultiProjectRunRequest request, RunOrigin origin) {
+        Prepared prepared = prepare(scenarioId, request, origin);
         return runLauncher.runInBackground(prepared.run(), prepared.permit(), prepared.unit(),
                 active -> execute(prepared, active));
     }
@@ -150,7 +146,7 @@ public class ScenarioRunService {
     }
 
     // Tüm denetimler burada, ilk istekten ÖNCE: hata varsa (404/400/429) çalıştırma hiç başlamaz, kayıt yazılmaz.
-    private Prepared prepare(Long scenarioId, MultiProjectRunRequest request, RunTrigger trigger) {
+    private Prepared prepare(Long scenarioId, MultiProjectRunRequest request, RunOrigin origin) {
         ScenarioService.Loaded loaded = scenarioService.load(scenarioId);
         Map<Long, ProjectEnvironment> environments =
                 environmentService.resolveSelection(loaded.projectIds(), request.environments());
@@ -173,7 +169,7 @@ public class ScenarioRunService {
             // Geçmiş listesindeki "8/10": veri setinde iterasyon, yoksa adım sayısı.
             int total = loaded.dataset() == null ? mainCount(loaded.steps()) : loaded.dataset().rows().size();
             NewRun run = NewRun.multiProject(runId, RunKind.SCENARIO, scenario.id(), scenario.name(),
-                    environments.values(), Instant.now(), total, trigger, snapshot);
+                    environments.values(), Instant.now(), total, origin, snapshot);
             return new Prepared(run, permit, loaded, environments, environmentValues, variables);
         } catch (RuntimeException e) {
             permit.close();

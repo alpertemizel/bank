@@ -121,7 +121,14 @@ public class RunHistoryService {
     // (run_record); denetim kaydı yalnızca "kim, neyi, hangi ortamda çalıştırdı" der.
     private void auditRun(NewRun run, String outcome) {
         String details = "Ortam: " + run.environmentName() + "; " + outcome + "; çalıştırma #" + run.id();
-        if (run.trigger() == RunTrigger.SCHEDULE) {
+        RunOrigin origin = run.origin();
+        if (origin.rerunOf() != null) {
+            details += (origin.partial() ? "; kalan testler, #" : "; yeniden çalıştırma, #") + origin.rerunOf();
+        }
+        if (origin.trigger() == RunTrigger.CI) {
+            details = "CI; " + details;
+        }
+        if (origin.trigger() == RunTrigger.SCHEDULE) {
             // Zamanlayıcının başlattığı çalıştırmada ortada bir kullanıcı yok; işlemi yapan "sistem".
             auditService.recordSystem(run.auditProjectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(),
                     run.targetName(), "Zamanlanmış; " + details);

@@ -294,7 +294,7 @@ class BackgroundRunTests {
         // Önceki çalışmadan kalmış gibi: veritabanında RUNNING ama bu sunucuda böyle bir çalıştırma yok.
         long runId = runRecordRepository.nextId();
         runRecordRepository.save(RunRecord.running(NewRun.singleProject(runId, payHub.getId(), RunKind.TEST, 1L,
-                "Yarım kalan", dev.getId(), "DEV", Instant.now(), 1, RunTrigger.MANUAL, null)));
+                "Yarım kalan", dev.getId(), "DEV", Instant.now(), 1, RunOrigin.MANUAL, null)));
 
         MvcTestResult notHere = mvc.post().uri("/api/runs/{id}/cancel", runId).exchange();
         assertThat(notHere).hasStatus(HttpStatus.CONFLICT);

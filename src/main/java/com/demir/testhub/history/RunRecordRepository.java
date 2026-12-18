@@ -83,12 +83,13 @@ public interface RunRecordRepository extends JpaRepository<RunRecord, Long> {
 
     /**
      * Aynı testin/senaryonun/takımın, verilen çalıştırmadan hemen önceki ve kopyası olan çalıştırması. Sıra geçmiş
-     * listesiyle aynı: başlangıç zamanı, eşitse id. Yoksa boş.
+     * listesiyle aynı: başlangıç zamanı, eşitse id. Yoksa boş. Yalnızca kalan testlerin çalıştığı tekrarlar (partial)
+     * atlanır: onlarla karşılaştırınca çalışmayan testlerin hepsi "sonradan eklendi" görünürdü.
      */
     @Query(value = """
             select r.id from run_record r
             join run_snapshot s on s.run_id = r.id
-            where r.kind = :kind and r.target_id = :targetId
+            where r.kind = :kind and r.target_id = :targetId and not r.partial
               and (r.started_at < :startedAt or (r.started_at = :startedAt and r.id < :runId))
             order by r.started_at desc, r.id desc
             limit 1
