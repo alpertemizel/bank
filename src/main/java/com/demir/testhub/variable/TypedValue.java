@@ -26,6 +26,9 @@ public record TypedValue(String text, ValueType type) {
     // JSON'un sayı yazımı: -12, 0, 10.50, 1e5. Baştaki sıfır olmaz ("007" sayı değil, metin).
     private static final Pattern JSON_NUMBER = Pattern.compile("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?");
 
+    // numberText'in düz yazacağı en büyük ölçek (ondalık basamak ya da sondaki sıfır sayısı).
+    private static final int MAX_PLAIN_SCALE = 100;
+
     public enum ValueType {
         TEXT, NUMBER, BOOLEAN, NULL, JSON
     }
@@ -66,13 +69,21 @@ public record TypedValue(String text, ValueType type) {
             case null -> nullValue();
             case String s -> text(s);
             case Boolean b -> bool(b);
-            // BigDecimal'in toPlainString'i "1E+3" yerine "1000" yazar. Diğer sayılar toString ile (10.5, 42).
-            case BigDecimal d -> number(d.toPlainString());
+            case BigDecimal d -> number(numberText(d));
             case Number n -> isJsonNumber(n.toString()) ? number(n.toString()) : text(n.toString());
             case Map<?, ?> m -> new TypedValue(jsonText, ValueType.JSON);
             case List<?> l -> new TypedValue(jsonText, ValueType.JSON);
             default -> text(String.valueOf(value));
         };
+    }
+
+    /**
+     * Ondalık sayının metni, ölçeğiyle: 50000.00 → "50000.00" (yanıtta nasıl yazıldıysa). toPlainString "1E+3"
+     * yerine "1000" yazar; ama "1e999999999" gibi bir değerde milyarlarca sıfır üretir. Yanıtı karşı sistem verir,
+     * buna güvenemeyiz: üs çok büyükse bilimsel yazım ("1E+999999999") kalır, o da geçerli bir JSON sayısıdır.
+     */
+    public static String numberText(BigDecimal number) {
+        return Math.abs((long) number.scale()) > MAX_PLAIN_SCALE ? number.toString() : number.toPlainString();
     }
 
     /**

@@ -343,6 +343,7 @@ function TestDetail({ test }: { test: TestCase }) {
             {test.extractions.map((e) => (
               <li key={e.variable} className="font-mono">
                 {e.variable} ← <span className="text-muted">{e.source === 'HEADER' ? 'başlık' : 'JSON'}</span> {e.expression}
+                {e.optional && <span className="text-muted"> (isteğe bağlı)</span>}
               </li>
             ))}
           </ul>

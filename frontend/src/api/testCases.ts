@@ -35,6 +35,9 @@ export type Extraction = {
   variable: string
   source: ExtractionSource
   expression: string
+  // İsteğe bağlı (Faz 5b-2): değer yanıtta yoksa test kalmaz, değişken boş kalır. Backend kapalıyken alanı
+  // hiç göndermez; bu yüzden undefined da "kapalı" demek.
+  optional?: boolean
 }
 
 // Backend'deki TestCaseRequest record'unun karşılığı. İstek alanları ExplorerRequest ile aynı;

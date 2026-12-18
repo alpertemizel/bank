@@ -8,6 +8,12 @@ import com.jayway.jsonpath.InvalidJsonException;
 import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.JsonPathException;
 import com.jayway.jsonpath.PathNotFoundException;
+import com.jayway.jsonpath.spi.json.Jackson3JsonProvider;
+import com.jayway.jsonpath.spi.mapper.Jackson3MappingProvider;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.math.BigDecimal;
 
 /**
  * Yanıttan değer okur: durum kodu, süre, başlık, gövde ya da JSONPath ile bir JSON alanı.
@@ -17,8 +23,28 @@ import com.jayway.jsonpath.PathNotFoundException;
  *   {"data": {"items": [{"id": 7}]}}  →  $.data.items[0].id  =  7
  *
  * Gövde JSON olarak yalnızca bir kez, ilk gerektiğinde ayrıştırılır (parse).
+ *
+ * Ondalık sayılar BigDecimal olarak okunur (Faz 5b-2): {"balance": 50000.00} → 50000.00, kuruşuyla ve yazıldığı
+ * ölçekle. Kütüphanenin varsayılan ayrıştırıcısı (json-smart) bunları double'a çeviriyordu: 50000.00 → 50000.0,
+ * 0.1 gibi değerler de ikilik sistemde tam tutulamadığından formüllerde kuruş kayabiliyordu.
  */
 class ResponseInspector {
+
+    /**
+     * JSONPath'in JSON okuyucusu: Jackson 3, ondalıkları BigDecimal'e çeviren ayarla (USE_BIG_DECIMAL_FOR_FLOATS).
+     * Configuration değişmez (immutable) ve iş parçacığı güvenli; bir kez kurulup her yanıtta kullanılır.
+     */
+    static final Configuration JSON = jsonConfiguration();
+
+    private static Configuration jsonConfiguration() {
+        JsonMapper mapper = JsonMapper.builder()
+                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .build();
+        return Configuration.builder()
+                .jsonProvider(new Jackson3JsonProvider(mapper))
+                .mappingProvider(new Jackson3MappingProvider(mapper))
+                .build();
+    }
 
     /**
      * Okunan değer.
@@ -95,7 +121,7 @@ class ResponseInspector {
                 jsonProblem = "Yanıt gövdesi boş veya metin değil";
             } else {
                 try {
-                    json = JsonPath.parse(body);
+                    json = JsonPath.using(JSON).parse(body);
                 } catch (InvalidJsonException | IllegalArgumentException e) {
                     jsonProblem = "Yanıt gövdesi geçerli JSON değil";
                 }
@@ -104,14 +130,15 @@ class ResponseInspector {
         return json;
     }
 
-    // String olduğu gibi; null → "null"; sayı/boolean → "10.5" / "true"; nesne ve dizi → JSON metni.
+    // String olduğu gibi; null → "null"; sayı/boolean → "10.50" / "true"; nesne ve dizi → JSON metni.
     private static String asText(Object value) {
-        if (value == null) {
-            return "null";
-        }
-        if (value instanceof String || value instanceof Number || value instanceof Boolean) {
-            return value.toString();
-        }
-        return Configuration.defaultConfiguration().jsonProvider().toJson(value);
+        return switch (value) {
+            case null -> "null";
+            case BigDecimal d -> TypedValue.numberText(d);
+            case String s -> s;
+            case Number n -> n.toString();
+            case Boolean b -> b.toString();
+            default -> JSON.jsonProvider().toJson(value);
+        };
     }
 }

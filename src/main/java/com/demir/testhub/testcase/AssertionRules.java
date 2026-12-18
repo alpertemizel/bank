@@ -169,7 +169,7 @@ final class AssertionRules {
             } else if (expression == null) {
                 throw new BadRequestException("Değişkenin okunacağı başlık adı zorunlu: " + variable);
             }
-            result.add(new Extraction(variable, e.source(), expression));
+            result.add(new Extraction(variable, e.source(), expression, e.allowsMissing() ? Boolean.TRUE : null));
         }
         return result;
     }

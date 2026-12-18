@@ -155,11 +155,19 @@ public class TestRunner {
         for (int i = 0; i < extractedValues.size(); i++) {
             Extraction extraction = testCase.extractions().get(i);
             Actual actual = extractedValues.get(i);
-            extractionResults.add(actual.present()
-                    ? new ExtractionResult(extraction.variable(), extraction.source(), extraction.expression(),
-                            true, displayValue(extraction.variable(), actual.value(), masker), null)
-                    : new ExtractionResult(extraction.variable(), extraction.source(), extraction.expression(),
-                            false, null, actual.problem() != null ? actual.problem() : "Yanıtta bulunamadı"));
+            String notFound = actual.problem() != null ? actual.problem() : "Yanıtta bulunamadı";
+            if (actual.present()) {
+                extractionResults.add(new ExtractionResult(extraction.variable(), extraction.source(),
+                        extraction.expression(), true, displayValue(extraction.variable(), actual.value(), masker), null));
+            } else if (extraction.allowsMissing()) {
+                // İsteğe bağlı: yokluğu testi düşürmez, değişken tanımsız kalır. Onu kullanan sonraki adımlara koşul
+                // konur ({{data.beklenen}} == 'SUCCESS' gibi); temizlik adımları ise kendiliğinden atlanır.
+                extractionResults.add(new ExtractionResult(extraction.variable(), extraction.source(),
+                        extraction.expression(), true, null, notFound + " (isteğe bağlı, değişken boş kaldı)"));
+            } else {
+                extractionResults.add(new ExtractionResult(extraction.variable(), extraction.source(),
+                        extraction.expression(), false, null, notFound));
+            }
         }
 
         // 4. Doğrulamalar

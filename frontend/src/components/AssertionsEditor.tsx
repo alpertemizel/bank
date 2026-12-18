@@ -7,6 +7,7 @@ import type {
   ExtractionSource,
 } from '../api/testCases'
 import FormulaInput from './FormulaInput'
+import VariableGuide from './VariableGuide'
 import { NAME_PATTERN } from './runVariables'
 
 // Ekranda görünen adlar. Record<A, B>: A'nın her değeri için bir B; biri eksik kalırsa derleme hatası.
@@ -252,6 +253,18 @@ export default function AssertionsEditor({
                 placeholder={extraction.source === 'JSON_PATH' ? '$.data.id' : 'Location'}
                 aria-label="İfade"
               />
+              <label
+                className="flex shrink-0 items-center gap-1 text-sm"
+                title="Değer yanıtta yoksa test kalmaz, değişken boş kalır. Ör. transfer reddedilince transactionId gelmez."
+              >
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  checked={extraction.optional ?? false}
+                  onChange={(e) => updateExtraction(index, { optional: e.target.checked })}
+                />
+                İsteğe bağlı
+              </label>
               <button
                 type="button"
                 className="btn btn-text-danger btn-sm"
@@ -271,6 +284,8 @@ export default function AssertionsEditor({
               <Plus size={16} /> Değişken ekle
             </button>
           </div>
+          {/* {{...}} yardımı değişkenlerin tanımlandığı yerin hemen altında. */}
+          <VariableGuide />
         </div>
       </div>
     </div>

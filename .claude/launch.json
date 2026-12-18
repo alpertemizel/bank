@@ -32,6 +32,12 @@
       "port": 8090
     },
     {
+      "name": "mock-bank-verify",
+      "runtimeExecutable": "C:/Users/Alper Pc/IdeaProjects/demirbank/mvnw.cmd",
+      "runtimeArgs": ["-f", "mock-bank/pom.xml", "spring-boot:run", "-Dspring-boot.run.arguments=--server.port=8091"],
+      "port": 8091
+    },
+    {
       "name": "backend-verify-mockbank",
       "runtimeExecutable": "C:/Users/Alper Pc/IdeaProjects/demirbank/mvnw.cmd",
       "runtimeArgs": ["spring-boot:run", "-Dspring-boot.run.profiles=mock-bank", "-Dspring-boot.run.arguments=--server.port=8081"],

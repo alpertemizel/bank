@@ -80,6 +80,12 @@ class TestRunControllerTests {
         server.createContext("/auth/token", exchange ->
                 respond(exchange, 200, "application/json", "{\"access_token\": \"" + TOKEN + "\", \"expires_in\": 3600}"));
         // Gelen Authorization başlığını gövdede geri yansıtır ("echo").
+        // Sahte bakiye servisi: kuruşlu ve double'ın tam tutamayacağı tutarlar.
+        server.createContext("/balance", exchange ->
+                respond(exchange, 200, "application/json", """
+                        {"balance": 50000.00, "big": 12345678901234567.89, "fee": 0.1, "total": 0.3,
+                         "huge": 1e999999999}
+                        """));
         server.createContext("/echo", exchange -> {
             receivedAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             respond(exchange, 200, "text/plain", "authorization=" + receivedAuthorization.get());
@@ -141,7 +147,8 @@ class TestRunControllerTests {
         assertThat(result).bodyJson().extractingPath("$.assertions[?(@.passed == false)]").asArray().isEmpty();
         assertThat(result).bodyJson().extractingPath("$.passed").isEqualTo(true);
         assertThat(result).bodyJson().extractingPath("$.exchange.status").isEqualTo(200);
-        assertThat(result).bodyJson().extractingPath("$.assertions[4].actual").isEqualTo("10.5");
+        // Yanıtta nasıl yazıldıysa öyle (BigDecimal): 10.50, double'daki gibi 10.5 değil.
+        assertThat(result).bodyJson().extractingPath("$.assertions[4].actual").isEqualTo("10.50");
         assertThat(result).bodyJson().extractingPath("$.extractions[0].value").isEqualTo("PAY-1");
         assertThat(result).bodyJson().extractingPath("$.extractions[1].value").isEqualTo("req-42");
     }
@@ -170,6 +177,64 @@ class TestRunControllerTests {
         assertThat(result).bodyJson().extractingPath("$.assertions[2].passed").isEqualTo(false);
         assertThat(result).bodyJson().extractingPath("$.assertions[3].message").isEqualTo("Gerçek değer sayı değil");
         assertThat(result).bodyJson().extractingPath("$.extractions[0].passed").isEqualTo(false);
+    }
+
+    // Faz 5b-2: JSON'daki ondalıklar double'a değil BigDecimal'e okunur; kuruş ve basamak kaybolmaz.
+    @Test
+    void moneyIsReadExactlyAsWrittenInTheResponse() {
+        long id = createTest("""
+                {"name": "Bakiye", "method": "GET", "path": "/balance",
+                 "assertions": [
+                   {"type": "JSON_PATH", "target": "$.big", "operator": "EQUALS", "expected": "12345678901234567.89"},
+                   {"type": "JSON_PATH", "target": "$.total", "operator": "EQUALS",
+                    "expected": "{{fee}} + 0.2", "formula": true}
+                 ],
+                 "extractions": [
+                   {"variable": "bakiye", "source": "JSON_PATH", "expression": "$.balance"},
+                   {"variable": "fee", "source": "JSON_PATH", "expression": "$.fee"},
+                   {"variable": "huge", "source": "JSON_PATH", "expression": "$.huge"}
+                 ]}
+                """);
+
+        MvcTestResult result = run(id, dev.getId(), "{}");
+
+        assertThat(result).hasStatusOk();
+        // double'la 12345678901234567.89 → 1.2345678901234568E16 olurdu, eşitlik tutmazdı.
+        assertThat(result).bodyJson().extractingPath("$.assertions[0].passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.assertions[0].actual").isEqualTo("12345678901234567.89");
+        // Çekilen değer formülde kullanılır: 0.1 + 0.2 = 0.3 (double'da 0.30000000000000004).
+        assertThat(result).bodyJson().extractingPath("$.assertions[1].passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.extractions[0].value").isEqualTo("50000.00");
+        // Çok büyük üs düz yazılmaz (milyarlarca sıfır olurdu); bilimsel yazımla kalır.
+        assertThat(result).bodyJson().extractingPath("$.extractions[2].value").isEqualTo("1E+999999999");
+    }
+
+    @Test
+    void optionalExtractionDoesNotFailTheTestWhenTheValueIsMissing() {
+        MvcTestResult saved = save("""
+                {"name": "İsteğe bağlı", "method": "GET", "path": "/payments/PAY-1",
+                 "assertions": [{"type": "STATUS", "operator": "EQUALS", "expected": "200"}],
+                 "extractions": [
+                   {"variable": "paymentId", "source": "JSON_PATH", "expression": "$.id", "optional": false},
+                   {"variable": "errorCode", "source": "JSON_PATH", "expression": "$.errorCode", "optional": true},
+                   {"variable": "retryAfter", "source": "HEADER", "expression": "Retry-After", "optional": true}
+                 ]}
+                """);
+        assertThat(saved).hasStatus(HttpStatus.CREATED);
+        // Kapalıyken alan hiç yazılmaz: bu özellikten önce kaydedilmiş testlerin JSON'u aynı kalır.
+        assertThat(saved).bodyJson().extractingPath("$.extractions[0]").asMap().doesNotContainKey("optional");
+        assertThat(saved).bodyJson().extractingPath("$.extractions[1].optional").isEqualTo(true);
+        long id = Long.parseLong(saved.getResponse().getHeader("Location").replaceAll(".*/", ""));
+
+        MvcTestResult result = run(id, dev.getId(), "{}");
+
+        assertThat(result).bodyJson().extractingPath("$.passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.extractions[0].value").isEqualTo("PAY-1");
+        assertThat(result).bodyJson().extractingPath("$.extractions[1].passed").isEqualTo(true);
+        assertThat(result).bodyJson().extractingPath("$.extractions[1].value").isNull();
+        assertThat(result).bodyJson().extractingPath("$.extractions[1].message")
+                .isEqualTo("Yanıtta bulunamadı (isteğe bağlı, değişken boş kaldı)");
+        assertThat(result).bodyJson().extractingPath("$.extractions[2].passed").isEqualTo(true);
     }
 
     @Test

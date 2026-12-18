@@ -30,6 +30,7 @@ npm run build            # tip kontrolü + üretim derlemesi
 .\mvnw -f mock-bank\pom.xml spring-boot:run   # http://localhost:8090
 .\mvnw -f mock-bank\pom.xml test              # Docker gerekmez
 .\mvnw spring-boot:run "-Dspring-boot.run.profiles=mock-bank"   # TestHub, localhost'a izinli
+node mock-bank\demo\setup-demo.mjs            # demo API + veri seti + senaryoyu kurar ve çalıştırır (--replace)
 ```
 
 ## Mock Banka

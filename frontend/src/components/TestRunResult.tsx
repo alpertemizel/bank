@@ -127,7 +127,10 @@ export default function TestRunResult({ result, projectId, runId }: Props) {
                 <code>{`{{${e.variable}}}`}</code>
                 <span className="text-muted">←</span>
                 <code className="text-muted">{e.expression}</code>
-                {e.passed ? (
+                {e.passed && e.value === null && e.message ? (
+                  // İsteğe bağlı değişken yanıtta yoktu: test geçti, değişken boş.
+                  <span className="text-muted">{e.message}</span>
+                ) : e.passed ? (
                   <span className="font-mono break-all">= {e.value}</span>
                 ) : (
                   <span className="text-danger">{e.message}</span>

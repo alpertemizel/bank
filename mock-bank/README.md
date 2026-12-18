@@ -30,6 +30,30 @@ IntelliJ'de: `mock-bank/pom.xml` → sağ tık → **Add as Maven Project**, son
    - Client ID: `testhub` · Client secret: `testhub-secret` (sentetik, yalnızca yerel demo)
    - Scope boş bırakılabilir (`accounts transfers` verilir)
 
+## Hazır demo (tek komut)
+
+Yukarıdaki adımları ve bir senaryoyu TestHub'ın REST API'si üzerinden kurup bir kez çalıştırır
+(`demo/setup-demo.mjs`, Node 18+). Mock Banka ve TestHub (`mock-bank` profiliyle) açık olmalı:
+
+```powershell
+node mock-bank\demo\setup-demo.mjs             # kurar ve çalıştırır
+node mock-bank\demo\setup-demo.mjs --replace   # demo kayıtları varsa önce siler
+# Farklı adresler: --testhub http://localhost:8080 --mockbank http://localhost:8090
+```
+
+Kurulanlar:
+
+- **API "Mock Banka (demo)"**: OpenAPI tanımı, `LOCAL` ortamı, OAuth2 kimlik bilgisi ve 7 test
+  (Hesap listesi, Bakiye, Transfer oluştur/onayla/durumu, Son bakiye, Transfer geri al).
+- **Veri seti "Transfer kuralları (demo)"**: mimari belgedeki 6 satır (geçerli, en düşük tutar, sıfır, negatif,
+  yetersiz bakiye, geçersiz para birimi). Kolonlar: `aciklama`, `tutar`, `paraBirimi`, `beklenenHttp`, `beklenenHata`.
+- **Senaryo "Para transferi (demo)"**: bakiye → oluştur → onayla → durumu `SUCCESS` olana kadar sorgula → son bakiye
+  formülle (`önceki − tutar − masraf`); temizlikte transfer geri alınır. Hatalı satırlarda yalnızca 422 ve hata kodu
+  doğrulanır, sonraki adımlar `{{data.beklenenHttp}} == 201` koşulu yüzünden atlanır.
+
+Beklenen sonuç: **6/6 satır geçti**. Script demo zaten kuruluysa `--replace` olmadan dokunmaz; Mock Banka'yı
+sıfırlar (`/admin/reset`).
+
 ## Hesaplar (başlangıç)
 
 | id | accountNumber | Sahip | Para birimi | Bakiye |

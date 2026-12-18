@@ -17,7 +17,6 @@ import AssertionsEditor from './AssertionsEditor'
 import RegressionSettings, { ignorePathsFromText } from './RegressionSettings'
 import RetrySettings from './RetrySettings'
 import KeyValueEditor from './KeyValueEditor'
-import VariableGuide from './VariableGuide'
 import ResponseViewer from './ResponseViewer'
 import { refsIn } from './runVariables'
 
@@ -95,6 +94,8 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
   const apiEndpointId = testCase?.apiEndpointId ?? endpoint?.id ?? null
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
+  // Kaydetme hatası kaydet düğmesinin yanında görünür; istek hatası ise yanıtın yerinde.
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -104,6 +105,21 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
   const environment = environments.find((env) => env.id === environmentId) ?? environments[0] ?? null
   const variables = pathVariables(path)
   const bodyAllowed = method !== 'GET' && method !== 'HEAD'
+
+  // Katlanır bölümlerin başlığında gösterilen özetler: kapalıyken de içinde ne olduğu görünsün.
+  const queryCount = filled(queryParams).length
+  const headerCount = filled(headers).length
+  // Varsayılan "Accept: application/json" dışında başlık eklendiyse bölüm açık gelsin.
+  const customHeaderCount = filled(headers).filter((h) => h.name.toLowerCase() !== 'accept').length
+  const extractionCount = extractions.filter((e) => e.variable.trim() !== '').length
+  const testSummary = [
+    `${assertions.length} doğrulama`,
+    extractionCount > 0 && `${extractionCount} değişken`,
+    retryAttempts > 0 && isSafeMethod(method) && `${retryAttempts} tekrar`,
+    regressionEnabled && 'regresyon açık',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   // Formdaki istek: hem "Gönder" hem "Kaydet" aynı alanları kullanır.
   function currentRequest() {
@@ -137,7 +153,7 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
   // asNew: kayıtlı bir test açıkken bile yeni bir test olarak kaydet (kopya).
   async function handleSave(asNew: boolean) {
     setSaving(true)
-    setError(null)
+    setSaveError(null)
     setSaveMessage(null)
     try {
       const request: TestCaseRequest = {
@@ -162,7 +178,7 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
       setSaveMessage(`"${saved.name}" kaydedildi.`)
       onTestCaseSaved(saved)
     } catch (e) {
-      setError(errorMessage(e))
+      setSaveError(errorMessage(e))
     } finally {
       setSaving(false)
     }
@@ -264,17 +280,6 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
             </div>
           )}
 
-          <div className="mb-4 grid gap-6 lg:grid-cols-2">
-            <div>
-              <h3 className="mb-2 text-sm font-semibold">Query parametreleri</h3>
-              <KeyValueEditor rows={queryParams} onChange={setQueryParams} namePlaceholder="ad" valuePlaceholder="değer" />
-            </div>
-            <div>
-              <h3 className="mb-2 text-sm font-semibold">Başlıklar</h3>
-              <KeyValueEditor rows={headers} onChange={setHeaders} namePlaceholder="Başlık" valuePlaceholder="değer" />
-            </div>
-          </div>
-
           {bodyAllowed && (
             <div className="form-field mb-4">
               <label htmlFor="explorerBody" className="form-label">Gövde (Content-Type verilmezse application/json)</label>
@@ -288,66 +293,98 @@ export default function ExplorerSection({ projectId, environments, seed, onTestC
               />
             </div>
           )}
-          <VariableGuide />
+
+          {/* Seyrek gereken istek ayarları kapalı gelir. <details>: tarayıcının kendi aç-kapa öğesi; kapalıyken
+              içindeki alanlar silinmez, yalnızca gizlenir. Doluysa başlıkta sayısı görünür, unutulmasın. */}
+          <details className="mb-4 rounded-md border border-subtle" open={queryCount > 0 || customHeaderCount > 0}>
+            <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">
+              Query parametreleri ve başlıklar
+              <span className="ms-2 font-normal text-muted">
+                {queryCount} parametre · {headerCount} başlık
+              </span>
+            </summary>
+            <div className="grid gap-6 px-3 pb-3 lg:grid-cols-2">
+              <div>
+                <h3 className="mb-2 text-sm font-semibold">Query parametreleri</h3>
+                <KeyValueEditor rows={queryParams} onChange={setQueryParams} namePlaceholder="ad" valuePlaceholder="değer" />
+              </div>
+              <div>
+                <h3 className="mb-2 text-sm font-semibold">Başlıklar</h3>
+                <KeyValueEditor rows={headers} onChange={setHeaders} namePlaceholder="Başlık" valuePlaceholder="değer" />
+              </div>
+            </div>
+          </details>
         </form>
 
-        {/* Kaydetme alanı formun dışında: Enter'a basınca istek gönderilsin, test kaydedilmesin. */}
-        <div className="mb-4 border-t border-subtle pt-4">
-          <AssertionsEditor
-            assertions={assertions}
-            extractions={extractions}
-            onAssertionsChange={setAssertions}
-            onExtractionsChange={setExtractions}
-            variables={requestVariables}
-          />
-        </div>
-        <div className="mb-4 border-t border-subtle pt-4">
-          <RetrySettings method={method} value={retryAttempts} onChange={setRetryAttempts} />
-        </div>
-        <div className="mb-4 border-t border-subtle pt-4">
-          <RegressionSettings
-            enabled={regressionEnabled}
-            ignoreText={ignoreText}
-            onEnabledChange={setRegressionEnabled}
-            onIgnoreTextChange={setIgnoreText}
-          />
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="form-field w-full sm:w-80">
-            <label htmlFor="testName" className="form-label">Test adı</label>
-            <input
-              id="testName"
-              className="form-control"
-              value={testName}
-              onChange={(e) => setTestName(e.target.value)}
-              placeholder="Ödeme sorgula - başarılı"
-              maxLength={200}
-            />
-          </div>
-          <button
-            type="button"
-            className="btn btn-outline-primary inline-flex items-center gap-2"
-            disabled={saving || testName.trim() === ''}
-            onClick={() => handleSave(false)}
-          >
-            <Save size={16} /> {savedTestId === null ? 'Test olarak kaydet' : 'Testi güncelle'}
-          </button>
-          {savedTestId !== null && (
-            <button type="button" className="btn btn-text-primary" disabled={saving || testName.trim() === ''}
-              onClick={() => handleSave(true)}>
-              Yeni test olarak kaydet
-            </button>
-          )}
-          {saveMessage && <span className="text-sm text-success">{saveMessage}</span>}
-        </div>
-
+        {/* Yanıt hemen isteğin altında: gönderip sonuca bakmak için aşağı kaydırmak gerekmesin. */}
         {error && <div className="alert alert-subtle-danger mt-4" role="alert">{error}</div>}
 
         {result && (
-          <div className="mt-6 border-t border-subtle pt-5">
+          <div className="mt-2 mb-6 border-t border-subtle pt-5">
             <ResponseViewer result={result} />
           </div>
         )}
+
+        {/* Test ayarları kapalı gelir: yalnızca istek atıp bakan kullanıcı bunları görmez. Kayıtlı bir test
+            açıldıysa açık gelir, çünkü kullanıcı zaten testi düzenlemeye gelmiştir.
+            Kaydetme alanı formun dışında: Enter'a basınca istek gönderilsin, test kaydedilmesin. */}
+        <details className="rounded-md border border-subtle" open={testCase !== undefined}>
+          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">
+            {savedTestId === null ? 'Test olarak kaydet' : 'Test ayarları'}
+            <span className="ms-2 font-normal text-muted">{testSummary}</span>
+          </summary>
+          <div className="px-3 pb-3">
+            <div className="mb-4 border-t border-subtle pt-4">
+              <AssertionsEditor
+                assertions={assertions}
+                extractions={extractions}
+                onAssertionsChange={setAssertions}
+                onExtractionsChange={setExtractions}
+                variables={requestVariables}
+              />
+            </div>
+            <div className="mb-4 border-t border-subtle pt-4">
+              <RetrySettings method={method} value={retryAttempts} onChange={setRetryAttempts} />
+            </div>
+            <div className="mb-4 border-t border-subtle pt-4">
+              <RegressionSettings
+                enabled={regressionEnabled}
+                ignoreText={ignoreText}
+                onEnabledChange={setRegressionEnabled}
+                onIgnoreTextChange={setIgnoreText}
+              />
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="form-field w-full sm:w-80">
+                <label htmlFor="testName" className="form-label">Test adı</label>
+                <input
+                  id="testName"
+                  className="form-control"
+                  value={testName}
+                  onChange={(e) => setTestName(e.target.value)}
+                  placeholder="Ödeme sorgula - başarılı"
+                  maxLength={200}
+                />
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline-primary inline-flex items-center gap-2"
+                disabled={saving || testName.trim() === ''}
+                onClick={() => handleSave(false)}
+              >
+                <Save size={16} /> {savedTestId === null ? 'Test olarak kaydet' : 'Testi güncelle'}
+              </button>
+              {savedTestId !== null && (
+                <button type="button" className="btn btn-text-primary" disabled={saving || testName.trim() === ''}
+                  onClick={() => handleSave(true)}>
+                  Yeni test olarak kaydet
+                </button>
+              )}
+              {saveMessage && <span className="text-sm text-success">{saveMessage}</span>}
+            </div>
+            {saveError && <div className="alert alert-subtle-danger mt-4" role="alert">{saveError}</div>}
+          </div>
+        </details>
       </div>
     </div>
   )

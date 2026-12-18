@@ -10,7 +10,7 @@ const SCOPES: [string, string][] = [
   ['{{run.id}}  {{run.iteration}}  {{run.startedAt}}', 'Çalıştırmanın numarası, veri setinde kaçıncı satır, başlangıç anı'],
   ['{{fn.uuid()}}  {{fn.timestamp()}}  {{fn.isoTimestamp()}}', 'Yeni UUID, epoch milisaniye, ISO tarih-saat'],
   ['{{fn.randomInt(1, 100)}}  {{fn.randomDigits(10)}}  {{fn.randomString(8)}}', 'Rastgele sayı, rakam dizisi, harf-rakam'],
-  ['{{fn.date()}}  {{fn.date(-1)}}', 'Bugünün tarihi (2026-12-16), gün farkıyla'],
+  ['{{fn.date()}}  {{fn.date(-1)}}', 'Bugünün tarihi (YYYY-AA-GG biçiminde), gün farkıyla'],
 ]
 
 export default function VariableGuide() {
