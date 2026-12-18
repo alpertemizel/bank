@@ -26,6 +26,18 @@
       "port": 8081
     },
     {
+      "name": "mock-bank",
+      "runtimeExecutable": "C:/Users/Alper Pc/IdeaProjects/demirbank/mvnw.cmd",
+      "runtimeArgs": ["-f", "mock-bank/pom.xml", "spring-boot:run"],
+      "port": 8090
+    },
+    {
+      "name": "backend-verify-mockbank",
+      "runtimeExecutable": "C:/Users/Alper Pc/IdeaProjects/demirbank/mvnw.cmd",
+      "runtimeArgs": ["spring-boot:run", "-Dspring-boot.run.profiles=mock-bank", "-Dspring-boot.run.arguments=--server.port=8081"],
+      "port": 8081
+    },
+    {
       "name": "backend-verify-short-timeout",
       "runtimeExecutable": "C:/Users/Alper Pc/IdeaProjects/demirbank/mvnw.cmd",
       "runtimeArgs": ["spring-boot:run", "-Dspring-boot.run.arguments=--server.port=8081 --testhub.outbound.response-timeout=3s"],

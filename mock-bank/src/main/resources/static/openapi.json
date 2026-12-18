@@ -1,0 +1,407 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Demir Mock Bank API",
+    "version": "1.0.0",
+    "description": "TestHub demo hedefi: sentetik hesaplar, para transferi ve OAuth2 client credentials. Tüm veriler sentetiktir ve bellekte durur. /api altındaki her istek Bearer token ister (POST /oauth/token). /admin uç noktaları yalnızca bu mock içindir."
+  },
+  "servers": [
+    { "url": "http://localhost:8090" }
+  ],
+  "tags": [
+    { "name": "auth", "description": "OAuth2 token" },
+    { "name": "accounts", "description": "Hesaplar ve bakiyeler" },
+    { "name": "transfers", "description": "Para transferi: oluştur → onayla → (PROCESSING) → SUCCESS" },
+    { "name": "admin", "description": "Yalnızca mock: sıfırlama ve hata modları" }
+  ],
+  "security": [
+    { "oauth2": [] }
+  ],
+  "paths": {
+    "/oauth/token": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "getToken",
+        "summary": "Access token al (client credentials)",
+        "description": "Client kimliği Basic başlığında (client_secret_basic) ya da client_id/client_secret form alanlarında gönderilir. Yerel demo kimliği: testhub / testhub-secret.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["grant_type"],
+                "properties": {
+                  "grant_type": { "type": "string", "enum": ["client_credentials"] },
+                  "scope": { "type": "string", "example": "accounts transfers" },
+                  "client_id": { "type": "string" },
+                  "client_secret": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token verildi",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TokenResponse" } } }
+          },
+          "400": {
+            "description": "unsupported_grant_type / invalid_scope",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OAuthError" } } }
+          },
+          "401": {
+            "description": "invalid_client",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OAuthError" } } }
+          }
+        }
+      }
+    },
+    "/api/accounts": {
+      "get": {
+        "tags": ["accounts"],
+        "operationId": "listAccounts",
+        "summary": "Hesapları listele",
+        "description": "Bakiye içermez (bakiye ayrı adresten). V2 modunda yanıt biçimi değişir: accountNumber → number, currency → {\"code\": ...}.",
+        "responses": {
+          "200": {
+            "description": "Hesaplar",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccountList" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/accounts/{accountId}": {
+      "get": {
+        "tags": ["accounts"],
+        "operationId": "getAccount",
+        "summary": "Hesap detayı",
+        "parameters": [ { "$ref": "#/components/parameters/AccountId" } ],
+        "responses": {
+          "200": {
+            "description": "Hesap",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Account" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/accounts/{accountId}/balance": {
+      "get": {
+        "tags": ["accounts"],
+        "operationId": "getBalance",
+        "summary": "Hesap bakiyesi",
+        "parameters": [ { "$ref": "#/components/parameters/AccountId" } ],
+        "responses": {
+          "200": {
+            "description": "Bakiye",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Balance" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/transfers": {
+      "post": {
+        "tags": ["transfers"],
+        "operationId": "createTransfer",
+        "summary": "Transfer oluştur (PENDING)",
+        "description": "Para henüz hareket etmez; onay (confirm) gerekir. Masraf: tutarın %1'i, en az 10 KGS/RUB ya da 1 USD/EUR. Aynı Idempotency-Key ile tekrar gönderilen istek yeni transfer açmaz, ilkini döner (Idempotent-Replayed: true).",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "İsteğe bağlı benzersiz anahtar (1-100 karakter: harf, rakam, _ . : -)",
+            "schema": { "type": "string", "maxLength": 100 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TransferRequest" },
+              "example": { "sourceAccountId": "ACC-1001", "targetAccountId": "ACC-2001", "amount": 1000, "currency": "KGS", "description": "TestHub demo" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Oluşturuldu",
+            "headers": {
+              "Location": { "schema": { "type": "string" } },
+              "Idempotent-Replayed": { "schema": { "type": "string", "enum": ["true"] } }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Transfer" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "422": {
+            "description": "İş kuralı ihlali: INVALID_AMOUNT, INVALID_CURRENCY, INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, SAME_ACCOUNT, ACCOUNT_NOT_FOUND, IDEMPOTENCY_KEY_REUSED",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+          }
+        }
+      }
+    },
+    "/api/transfers/{transactionId}": {
+      "get": {
+        "tags": ["transfers"],
+        "operationId": "getTransfer",
+        "summary": "Transfer durumu",
+        "parameters": [ { "$ref": "#/components/parameters/TransactionId" } ],
+        "responses": {
+          "200": {
+            "description": "Transfer",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Transfer" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/transfers/{transactionId}/confirm": {
+      "post": {
+        "tags": ["transfers"],
+        "operationId": "confirmTransfer",
+        "summary": "Transferi onayla",
+        "description": "Tutar + masraf gönderenden düşer, tutar alıcıya geçer. Durum PROCESSING olur; birkaç saniye sonra SUCCESS.",
+        "parameters": [ { "$ref": "#/components/parameters/TransactionId" } ],
+        "responses": {
+          "200": {
+            "description": "Onaylandı (PROCESSING)",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Transfer" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/transfers/{transactionId}/cancel": {
+      "post": {
+        "tags": ["transfers"],
+        "operationId": "cancelTransfer",
+        "summary": "İptal et ya da geri al (temizlik)",
+        "description": "PENDING → CANCELLED. SUCCESS → REVERSED: tutar alıcıdan geri alınır, tutar + masraf gönderene iade edilir (test ortamı kolaylığı). PROCESSING → 409 TRANSFER_IN_PROGRESS.",
+        "parameters": [ { "$ref": "#/components/parameters/TransactionId" } ],
+        "responses": {
+          "200": {
+            "description": "İptal edildi ya da geri alındı",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Transfer" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/admin/reset": {
+      "post": {
+        "tags": ["admin"],
+        "operationId": "resetMockBank",
+        "summary": "Başlangıç haline dön",
+        "description": "Bakiyeler başlangıç değerine döner, transferler silinir, mod NORMAL olur. Token'lar geçerli kalır.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Sıfırlandı",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResetResponse" } } }
+          }
+        }
+      }
+    },
+    "/admin/mode": {
+      "get": {
+        "tags": ["admin"],
+        "operationId": "getMode",
+        "summary": "Şu anki mod",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Mod",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ModeResponse" } } }
+          }
+        }
+      },
+      "put": {
+        "tags": ["admin"],
+        "operationId": "setMode",
+        "summary": "Modu değiştir (NORMAL, V2, SLOW, FLAKY)",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ModeRequest" },
+              "example": { "mode": "SLOW", "delayMs": 5000 }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mod değişti",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ModeResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "oauth2": {
+        "type": "oauth2",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "/oauth/token",
+            "scopes": {
+              "accounts": "Hesapları ve bakiyeleri okuma",
+              "transfers": "Transfer oluşturma ve onaylama"
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "AccountId": {
+        "name": "accountId", "in": "path", "required": true,
+        "schema": { "type": "string", "example": "ACC-1001" }
+      },
+      "TransactionId": {
+        "name": "transactionId", "in": "path", "required": true,
+        "schema": { "type": "string", "example": "TRX-1A2B3C4D5E6F" }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "Hata",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+      },
+      "Unauthorized": {
+        "description": "Bearer token yok ya da geçersiz (UNAUTHORIZED)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+      },
+      "Unavailable": {
+        "description": "FLAKY modu: geçici hata, Retry-After başlığına uyup tekrar deneyin",
+        "headers": { "Retry-After": { "schema": { "type": "string" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+      }
+    },
+    "schemas": {
+      "TokenResponse": {
+        "type": "object",
+        "properties": {
+          "access_token": { "type": "string" },
+          "token_type": { "type": "string", "example": "Bearer" },
+          "expires_in": { "type": "integer", "example": 3600 },
+          "scope": { "type": "string", "example": "accounts transfers" }
+        }
+      },
+      "OAuthError": {
+        "type": "object",
+        "properties": { "error": { "type": "string", "example": "invalid_client" } }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": ["errorCode", "message"],
+        "properties": {
+          "errorCode": { "type": "string", "example": "INSUFFICIENT_FUNDS" },
+          "message": { "type": "string" }
+        }
+      },
+      "Account": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "example": "ACC-1001" },
+          "accountNumber": { "type": "string", "example": "9990001001" },
+          "ownerName": { "type": "string", "example": "Test Müşteri Bir" },
+          "currency": { "type": "string", "example": "KGS" },
+          "status": { "type": "string", "example": "ACTIVE" }
+        }
+      },
+      "AccountList": {
+        "type": "object",
+        "properties": {
+          "accounts": { "type": "array", "items": { "$ref": "#/components/schemas/Account" } }
+        }
+      },
+      "Balance": {
+        "type": "object",
+        "properties": {
+          "accountId": { "type": "string", "example": "ACC-1001" },
+          "currency": { "type": "string", "example": "KGS" },
+          "balance": { "type": "number", "example": 50000.00 }
+        }
+      },
+      "TransferRequest": {
+        "type": "object",
+        "required": ["sourceAccountId", "targetAccountId", "amount", "currency"],
+        "properties": {
+          "sourceAccountId": { "type": "string", "example": "ACC-1001" },
+          "targetAccountId": { "type": "string", "example": "ACC-2001" },
+          "amount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "example": 1000 },
+          "currency": { "type": "string", "enum": ["KGS", "USD", "EUR", "RUB"] },
+          "description": { "type": "string", "maxLength": 140 }
+        }
+      },
+      "TransferStatus": {
+        "type": "string",
+        "enum": ["PENDING", "PROCESSING", "SUCCESS", "FAILED", "CANCELLED", "REVERSED"]
+      },
+      "Transfer": {
+        "type": "object",
+        "properties": {
+          "transactionId": { "type": "string", "example": "TRX-1A2B3C4D5E6F" },
+          "status": { "$ref": "#/components/schemas/TransferStatus" },
+          "sourceAccountId": { "type": "string" },
+          "targetAccountId": { "type": "string" },
+          "amount": { "type": "number", "example": 1000.00 },
+          "fee": { "type": "number", "example": 10.00 },
+          "totalDebit": { "type": "number", "example": 1010.00 },
+          "currency": { "type": "string" },
+          "description": { "type": "string" },
+          "failureReason": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "confirmedAt": { "type": "string", "format": "date-time" },
+          "completedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Mode": {
+        "type": "string",
+        "enum": ["NORMAL", "V2", "SLOW", "FLAKY"]
+      },
+      "ModeRequest": {
+        "type": "object",
+        "required": ["mode"],
+        "properties": {
+          "mode": { "$ref": "#/components/schemas/Mode" },
+          "delayMs": { "type": "integer", "minimum": 0, "maximum": 120000, "description": "Yalnızca SLOW: yanıt gecikmesi (ms)" }
+        }
+      },
+      "ModeResponse": {
+        "type": "object",
+        "properties": {
+          "mode": { "$ref": "#/components/schemas/Mode" },
+          "description": { "type": "string" },
+          "slowDelayMs": { "type": "integer" }
+        }
+      },
+      "ResetResponse": {
+        "type": "object",
+        "properties": {
+          "message": { "type": "string" },
+          "mode": { "$ref": "#/components/schemas/Mode" }
+        }
+      }
+    }
+  }
+}

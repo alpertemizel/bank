@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Mock Banka: TestHub'ın demo ve doğrulama hedefi olan küçük, sahte bir banka API'si.
+
+    Ana TestHub projesinden BAĞIMSIZ bir Spring Boot uygulamasıdır: kendi pom.xml'i var, TestHub'ın
+    kodunu kullanmaz, TestHub da onu kullanmaz. İkisi yalnızca HTTP üzerinden konuşur (gerçek bir
+    banka servisiyle konuşur gibi). Veritabanı yok; her şey bellekte durur.
+
+    Çalıştırmak için (proje kök klasöründen; Maven wrapper'ı kökteki mvnw):
+      .\mvnw -f mock-bank\pom.xml spring-boot:run      → http://localhost:8090
+      .\mvnw -f mock-bank\pom.xml test                 → testler (Docker gerekmez)
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/> <!-- lookup parent from repository -->
+    </parent>
+
+    <groupId>com.demir</groupId>
+    <artifactId>mock-bank</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <name>Demir TestHub Mock Bank</name>
+    <description>Synthetic bank API (accounts, transfers, OAuth2) used as a TestHub demo target</description>
+
+    <properties>
+        <java.version>25</java.version>
+    </properties>
+
+    <dependencies>
+        <!-- REST API (Spring MVC + gömülü Tomcat). Veritabanı, JPA, Flyway yok: durum bellekte. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- ===== Test ===== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

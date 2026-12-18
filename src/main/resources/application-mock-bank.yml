@@ -1,0 +1,22 @@
+# "mock-bank" profili: TestHub'ın yerelde çalışan Mock Banka'ya (mock-bank/, http://localhost:8090)
+# istek atabilmesi için. Profil nedir? Yalnızca etkinleştirildiğinde okunan ek ayar dosyası
+# (application-<profil>.yml). Etkinleştirilmezse TestHub'ın SSRF ayarları hiç değişmez.
+#
+# Etkinleştirme:
+#   IntelliJ: Run configuration → Active profiles: mock-bank
+#   Terminal: .\mvnw spring-boot:run "-Dspring-boot.run.profiles=mock-bank"
+#
+# YALNIZCA YEREL GELİŞTİRME: loopback'e (makinenin kendisine) istek iznini açar. Sunucularda kullanılmaz.
+testhub:
+  outbound:
+    allow-loopback: true
+    # Spring listeleri birleştirmez: bu liste application.yml'daki listenin YERİNE geçer. Bu yüzden oradaki
+    # host'lar burada da yazılı. Ana listeye host eklerseniz buraya da ekleyin (MockBankProfileTests kontrol eder).
+    allowed-hosts:
+      - "*.demir.local"
+      - "petstore3.swagger.io"
+      - "httpbin.org"
+      - "api.frankfurter.dev"
+      # Mock Banka
+      - "localhost"
+      - "127.0.0.1"

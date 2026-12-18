@@ -25,7 +25,19 @@ cd frontend
 npm install              # ilk seferde / package.json değişince
 npm run dev              # http://localhost:5173 (backend açık olmalı)
 npm run build            # tip kontrolü + üretim derlemesi
+
+# Mock Banka (demo hedefi, ayrı uygulama; proje kökünden)
+.\mvnw -f mock-bank\pom.xml spring-boot:run   # http://localhost:8090
+.\mvnw -f mock-bank\pom.xml test              # Docker gerekmez
+.\mvnw spring-boot:run "-Dspring-boot.run.profiles=mock-bank"   # TestHub, localhost'a izinli
 ```
+
+## Mock Banka
+
+`mock-bank/`: TestHub'dan bağımsız küçük Spring Boot uygulaması (kendi pom'u, `com.demir.mockbank`, veritabanı
+yok, durum bellekte). TestHub kodu onu, o da TestHub'ı import etmez; yalnızca HTTP ile konuşurlar.
+TestHub'ın ona istek atabilmesi için `mock-bank` profili gerekir (`application-mock-bank.yml`: loopback izni +
+localhost); varsayılan SSRF ayarları değişmez. Ayrıntılar: `mock-bank/README.md`.
 
 ## Kod düzeni
 

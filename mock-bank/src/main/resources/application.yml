@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: mock-bank
+
+server:
+  # TestHub 8080'de (Vite 5173'te) çalıştığı için 8090. Değiştirmek için: --server.port=9000
+  port: 8090
+
+mockbank:
+  # OAuth2 client credentials. SENTETİK değerler, yalnızca yerel demo içindir; gerçek bir sırrı
+  # korumazlar. TestHub'da ortamın kimlik bilgisine "OAuth2 client credentials" olarak girilir:
+  #   Token adresi: http://localhost:8090/oauth/token   Client ID: testhub   Client secret: testhub-secret
+  client-id: testhub
+  client-secret: testhub-secret
+  token-lifetime: 1h
+  # Onaylanan transfer bu kadar süre PROCESSING kalır, sonra SUCCESS olur (TestHub "Sorgula" adımı için).
+  processing-delay: 3s
+  # SLOW modunda transfer oluşturma/onaylama yanıtı bu kadar gecikir (TestHub'ın 30 sn zaman aşımından uzun).
+  slow-delay: 35s
