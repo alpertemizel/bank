@@ -15,9 +15,11 @@ import java.util.Map;
 /**
  * Eşzamanlılık (concurrency) sınırı: aynı anda kaç çalıştırma olabileceğini sayar.
  *
- * Neden gerekli? Her çalıştırma bir HTTP isteği thread'ini ve test edilen servise giden bağlantıları,
- * süre boyunca (bir takımda dakikalarca) meşgul eder. Sınır olmasa 50 kişi aynı anda büyük takımlar
- * başlattığında hem TestHub hem de test edilen DEV/UAT servisi yük altında kalır.
+ * Neden gerekli? Her çalıştırma bir thread'i (beklenen çalıştırmada HTTP isteğinin thread'ini, arka plandakinde
+ * bir sanal thread'i, Faz 6a) ve test edilen servise giden bağlantıları, süre boyunca (bir takımda dakikalarca)
+ * meşgul eder. Sınır olmasa 50 kişi aynı anda büyük takımlar başlattığında hem TestHub hem de test edilen
+ * DEV/UAT servisi yük altında kalır. Arka planda çalıştırmada izin, isteği alan thread'de alınır (doluysa yine
+ * hemen 429) ve çalıştırma bitince arka plandaki thread'de bırakılır.
  *
  * Kullanım ("try-with-resources"): try (var permit = runLimiter.acquire(projectId)) { ...çalıştır... }
  * Permit AutoCloseable olduğu için try bloğu bitince, hata fırlasa bile, close() kendiliğinden çağrılır
@@ -81,9 +83,18 @@ public class RunLimiter {
                 (current, delta) -> current + delta == 0 ? null : current + delta));
     }
 
-    /** Senaryo/takım için süre sınırını şimdiden başlatır. */
+    /** Süre sınırını şimdiden başlatır; iptal edilemez (yalnızca testlerde ve iptal düğmesi olmayan yerlerde). */
     public RunDeadline startDeadline() {
-        return new RunDeadline(Instant.now().plus(properties.maxRunDuration()), properties.maxRunDuration());
+        return startDeadline(new Cancellation());
+    }
+
+    /**
+     * Süre sınırını şimdiden başlatır. Çalıştırmanın iptal işareti de sınıra bağlanır: iptal istenince sınır
+     * "dolmuş" sayılır, böylece süre sınırına bakan her yer (adımlar, iterasyonlar, beklemeler) iptali de görür.
+     */
+    public RunDeadline startDeadline(Cancellation cancellation) {
+        return new RunDeadline(Instant.now().plus(properties.maxRunDuration()), properties.maxRunDuration(),
+                cancellation);
     }
 
     /**
@@ -91,9 +102,18 @@ public class RunLimiter {
      * Süre sınırı dolmuş olsa da temizliğe zaman kalsın (yoksa test verisi ortamda kalır); ama sınırsız değil, takılan
      * bir temizlik çalıştırmayı sonsuza kadar uzatmasın. Veri setli senaryoda her iterasyon aynı bitiş anını kullanır:
      * ek süre çalıştırma başına bir kez verilir, iterasyon başına değil.
+     *
+     * İptal (Faz 6a): çalıştırma iptal edildiyse temizlik yine çalışır (Java'daki finally gibi); ek süre bu kez iptal
+     * anından başlar. Temizliğin kendisi iptal edilemez (yeni, boş bir işaret alır): yarıda kalan temizlik test
+     * verisini ortamda bırakırdı. Yine de ek süreyle sınırlı.
      */
     public RunDeadline cleanupDeadline(RunDeadline main) {
-        return new RunDeadline(main.deadline().plus(properties.cleanupGrace()), main.limit());
+        Instant base = main.deadline();
+        Instant cancelledAt = main.cancellation().requestedAt();
+        if (cancelledAt != null && cancelledAt.isBefore(base)) {
+            base = cancelledAt;
+        }
+        return new RunDeadline(base.plus(properties.cleanupGrace()), main.limit());
     }
 
     /** Temizliğe verilen ek süre; mesajlarda geçer. */
@@ -111,8 +131,9 @@ public class RunLimiter {
             this.projectIds = projectIds;
         }
 
+        // synchronized: arka planda çalıştırmada izni alan thread ile bırakan thread farklıdır (bkz. sınıf açıklaması).
         @Override
-        public void close() {
+        public synchronized void close() {
             if (!closed) {
                 closed = true;
                 release(projectIds);
@@ -124,17 +145,62 @@ public class RunLimiter {
      * Çok adımlı bir çalıştırmanın bitiş zamanı. Her adımdan ÖNCE isOver() sorulur; çalışmakta olan
      * adım yarıda kesilmez (onun sınırı testhub.outbound.response-timeout). Bu yüzden gerçek süre en fazla
      * "sınır + bir isteğin zaman aşımı" kadar olabilir.
+     *
+     * İptal (Faz 6a) de buradan geçer: iptal istenince isOver() true, fits() false döner ve sleep() hemen uyanır.
+     * Mesajlar da nedeni söyler: "Çalıştırma iptal edildi; kalan 3 adım çalıştırılmadı."
+     *
+     * @param cancellation çalıştırmanın iptal işareti. Record'un kendisi değişmez ama bu nesne değişebilir:
+     *                     iptal isteği başka bir thread'den gelir (bkz. Cancellation).
      */
-    public record RunDeadline(Instant deadline, Duration limit) {
+    public record RunDeadline(Instant deadline, Duration limit, Cancellation cancellation) {
 
+        /** İptal edilemeyen sınır. */
+        public RunDeadline(Instant deadline, Duration limit) {
+            this(deadline, limit, new Cancellation());
+        }
+
+        /** Süre doldu mu ya da iptal mi istendi? true ise sıradaki adım/iterasyon/test çalıştırılmaz. */
         public boolean isOver() {
+            if (cancellation.isRequested()) {
+                cancellation.honor();
+                return true;
+            }
             return Instant.now().isAfter(deadline);
         }
 
-        /** Sınıra kalan süre; geçtiyse sıfır. */
+        /** İptal istendi mi? Yalnızca mesajı seçmek için; kararı isOver()/fits() verir. */
+        public boolean isCancelled() {
+            return cancellation.isRequested();
+        }
+
+        /** Sınıra kalan süre; geçtiyse ya da iptal istendiyse sıfır. */
         public Duration remaining() {
+            if (cancellation.isRequested()) {
+                return Duration.ZERO;
+            }
             Duration left = Duration.between(Instant.now(), deadline);
             return left.isNegative() ? Duration.ZERO : left;
+        }
+
+        /**
+         * wait kadar beklemeye zaman var mı? İptal istendiyse hayır. Sınıra sığmayan bekleme hiç yapılmaz (sınıra kadar
+         * beklemek sonucu değiştirmez, yalnızca thread'i boşa tutar).
+         */
+        public boolean fits(Duration wait) {
+            if (cancellation.isRequested()) {
+                cancellation.honor();
+                return false;
+            }
+            return wait.compareTo(remaining()) <= 0;
+        }
+
+        /**
+         * wait kadar bekler; iptal istenirse hemen uyanır (Thread.sleep'in iptal edilebilir hali).
+         *
+         * @return true: tamamı beklendi; false: iptal yüzünden yarıda kaldı
+         */
+        public boolean sleep(Duration wait) throws InterruptedException {
+            return cancellation.sleep(wait);
         }
 
         /**
@@ -142,19 +208,26 @@ public class RunLimiter {
          * boşa tutar). Ör. "Süre sınırı (10 dk) 30 sn beklemeye yetmiyor; kalan 3 adım çalıştırılmadı."
          */
         public String waitStopReason(Duration wait, int remaining, String unit) {
+            if (cancellation.isRequested()) {
+                return stopReason(remaining, unit);
+            }
             return "Süre sınırı (" + describe(limit) + ") " + describe(wait) + " beklemeye yetmiyor; kalan "
                     + remaining + " " + unit + " çalıştırılmadı.";
         }
 
         /** Kalan iş yokken: "Süre sınırı (10 dk) 2 sn beklemeye yetmiyor." */
         public String waitStopReason(Duration wait) {
+            if (cancellation.isRequested()) {
+                return cancellation.reason() + ".";
+            }
             return "Süre sınırı (" + describe(limit) + ") " + describe(wait) + " beklemeye yetmiyor.";
         }
 
-        /** Ör. "Süre sınırı (10 dk) aşıldı; kalan 3 test çalıştırılmadı." */
+        /** Ör. "Süre sınırı (10 dk) aşıldı; kalan 3 test çalıştırılmadı." ya da "Çalıştırma iptal edildi; kalan ..." */
         public String stopReason(int remaining, String unit) {
-            return "Süre sınırı (" + describe(limit) + ") aşıldı; kalan " + remaining + " " + unit
-                    + " çalıştırılmadı.";
+            String why = cancellation.isRequested() ? cancellation.reason()
+                    : "Süre sınırı (" + describe(limit) + ") aşıldı";
+            return remaining > 0 ? why + "; kalan " + remaining + " " + unit + " çalıştırılmadı." : why + ".";
         }
 
         /** Süreyi okunur yazar: "10 dk", "30 sn", "500 ms". */

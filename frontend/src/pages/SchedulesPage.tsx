@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage } from '../api/client'
 import { environmentsLabel } from '../api/environments'
 import type { NameValue } from '../api/explorer'
-import { getRun } from '../api/runs'
+import { getRun, missingResultMessage } from '../api/runs'
 import {
   createSchedule,
   deleteSchedule,
@@ -270,6 +270,11 @@ export default function SchedulesPage() {
   async function showLastRun(runId: number) {
     try {
       const run = await getRun(runId)
+      // Sürüyorsa ya da yarıda kaldıysa sonuç yok (Faz 6a): nedenini göster.
+      if (run.result === null) {
+        setError(missingResultMessage(run.summary))
+        return
+      }
       if (run.kind === 'SUITE') setShown({ kind: 'SUITE', result: run.result })
       if (run.kind === 'SCENARIO') setShown({ kind: 'SCENARIO', result: run.result })
       setError(null)

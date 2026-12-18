@@ -108,16 +108,24 @@ class StepPoller {
                 return run.finish(StepStatus.FAILED, "Koşul " + describe(timeout) + " içinde sağlanmadı (" + number
                         + " sorgu)." + last, false, number, response, null);
             }
-            if (interval.compareTo(deadline.remaining()) > 0) {
+            if (!deadline.fits(interval)) {
                 String stopReason = remainingSteps > 0
                         ? deadline.waitStopReason(interval, remainingSteps, "adım")
                         : deadline.waitStopReason(interval);
-                return run.finish(StepStatus.FAILED, "Senaryonun süre sınırı yeni bir sorguya yetmediği için "
-                        + "sorgulama durdu; koşul sağlanmadı (" + number + " sorgu).", false, number, response,
-                        stopReason);
+                String why = deadline.isCancelled() ? deadline.cancellation().reason() + "; "
+                        : "Senaryonun süre sınırı yeni bir sorguya yetmediği için ";
+                return run.finish(StepStatus.FAILED, why + "sorgulama durdu; koşul sağlanmadı (" + number
+                        + " sorgu).", false, number, response, stopReason);
             }
             try {
-                Thread.sleep(interval);
+                // İptal edilebilir bekleme (Faz 6a): "İptal"e basılınca hemen uyanır.
+                if (!deadline.sleep(interval)) {
+                    String stopReason = remainingSteps > 0 ? deadline.stopReason(remainingSteps, "adım")
+                            : deadline.waitStopReason(interval);
+                    return run.finish(StepStatus.FAILED, deadline.cancellation().reason()
+                            + "; sorgulama durdu, koşul sağlanmadı (" + number + " sorgu).", false, number, response,
+                            stopReason);
+                }
             } catch (InterruptedException e) {
                 // "Kesildi" bilgisi Thread'e geri yazılır ki üst katmanlar da uygulamanın kapandığını görsün.
                 Thread.currentThread().interrupt();

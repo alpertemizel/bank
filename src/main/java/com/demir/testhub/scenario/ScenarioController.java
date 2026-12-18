@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -69,7 +70,13 @@ public class ScenarioController {
      * İstek: {"environments": {"3": 7, "5": 12}, "variables": {...}}
      */
     @PostMapping("/{id}/run")
-    public ScenarioRunResponse run(@PathVariable Long id, @Valid @RequestBody MultiProjectRunRequest request) {
-        return scenarioRunService.run(id, request);
+    public ResponseEntity<?> run(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean async,
+                                 @Valid @RequestBody MultiProjectRunRequest request) {
+        // ?async=true (Faz 6a): beklemeden 202 + {"runId": 42, "status": "RUNNING"}; sonuç GET /api/runs/42.
+        // Doğrulama hataları (404/400) ve sınır (429) yine hemen döner.
+        if (async) {
+            return scenarioRunService.start(id, request).accepted();
+        }
+        return ResponseEntity.ok(scenarioRunService.run(id, request));
     }
 }

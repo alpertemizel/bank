@@ -24,8 +24,8 @@ import java.util.Set;
 /**
  * Bir çalıştırmanın kaydı. V8__run_history.sql içindeki "run_record" tablosu.
  *
- * Kayıt bir kez yazılır ve bir daha değişmez (geçmiş değiştirilmez); bu yüzden hiç setter yok,
- * tüm alanlar constructor'da verilir.
+ * Kayıt çalıştırma başlarken "RUNNING" olarak yazılır (V25, Faz 6a) ve bittiğinde bir kez finish() ile sonucu
+ * eklenir; ondan sonra bir daha değişmez (geçmiş değiştirilmez). Bu yüzden setter yok: tek değişiklik finish().
  *
  * id'yi veritabanı INSERT anında ÜRETMEZ (@GeneratedValue yok): çalıştırma başlarken RunHistoryService.reserveId
  * ile ayrılır ve {{run.id}} olarak isteklerde kullanılabilir (V19, Faz 2). Persistable: Spring Data'ya "bu nesne
@@ -90,9 +90,14 @@ public class RunRecord implements Persistable<Long> {
 
     // Hazır (maskelenmiş) JSON metni. Alan türü String olduğu için Hibernate metni olduğu gibi JSONB
     // sütununa yazar; okurken de geri metin olarak verir. JSON'a çeviriyi RunHistoryService yapar.
+    // Çalıştırma sürerken (RUNNING) ve yarıda kalınca (INTERRUPTED) null olabilir.
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(nullable = false)
     private String result;
+
+    // V25 (Faz 6a): çalıştırma sürüyor mu, bitti mi, iptal mi edildi?
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private RunStatus status;
 
     // V13'te eklendi. "trigger" SQL'de ayrılmış bir kelime olduğu için sütun adı triggered_by.
     @Enumerated(EnumType.STRING)
@@ -123,6 +128,29 @@ public class RunRecord implements Persistable<Long> {
         this.environmentId = environmentId;
         this.environmentName = environmentName;
         this.startedAt = startedAt;
+        this.durationMs = durationMs;
+        this.passed = passed;
+        this.passedCount = passedCount;
+        this.totalCount = totalCount;
+        this.result = result;
+        this.status = RunStatus.COMPLETED;
+    }
+
+    /** Başlayan çalıştırmanın kaydı: durum RUNNING, sonuç yok; geçen 0, toplam baştan bilinen. */
+    public static RunRecord running(NewRun run) {
+        RunRecord record = new RunRecord(run.id(), run.projectId(), run.projectIds(), run.kind(), run.targetId(),
+                run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(), 0, false, 0,
+                run.totalCount(), null, run.trigger());
+        record.status = RunStatus.RUNNING;
+        return record;
+    }
+
+    /**
+     * Çalıştırma bitti: sonucu ve son durumu yazılır. Bir kez çağrılır; değişiklik transaction sonunda Hibernate
+     * tarafından UPDATE olarak gönderilir ("dirty checking": okunan nesnede değişen alanları kendisi fark eder).
+     */
+    void finish(RunStatus status, long durationMs, boolean passed, int passedCount, int totalCount, String result) {
+        this.status = status;
         this.durationMs = durationMs;
         this.passed = passed;
         this.passedCount = passedCount;
@@ -201,5 +229,9 @@ public class RunRecord implements Persistable<Long> {
 
     public RunTrigger getTrigger() {
         return trigger;
+    }
+
+    public RunStatus getStatus() {
+        return status;
     }
 }

@@ -5,9 +5,14 @@ import com.demir.testhub.environment.EnvironmentChoice;
 import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.environment.EnvironmentVariableService;
 import com.demir.testhub.environment.ProjectEnvironment;
+import com.demir.testhub.history.ActiveRun;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.history.RunLauncher;
+import com.demir.testhub.history.RunOutcome;
+import com.demir.testhub.history.RunProgress;
+import com.demir.testhub.history.RunStartedResponse;
 import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.scenario.ScenarioRunResponse.IterationResult;
@@ -71,6 +76,10 @@ import java.util.Map;
  * ve stopReason nedenini söyler. Temizlik yine çalışır; ona sınırdan sonra testhub.limits.cleanup-grace kadar ek süre
  * verilir.
  *
+ * Beklenen ya da arka planda (Faz 6a, bkz. RunLauncher): run() sonucu bekler, start() numarayı hemen döner. İptal
+ * süre sınırıyla aynı yoldan işler: sürmekte olan istek biter, kalan ana adımlar/iterasyonlar SKIPPED olur, Bekle
+ * adımı ve sorgulama aralığı hemen uyanır, temizlik yine çalışır (ek süre iptal anından başlar).
+ *
  * @Transactional değil: dış istekler sürerken veritabanı bağlantısı tutulmasın (bkz. RequestExecutor).
  */
 @Service
@@ -90,11 +99,13 @@ public class ScenarioRunService {
     private final StepPoller stepPoller;
     private final RunHistoryService runHistoryService;
     private final RunLimiter runLimiter;
+    private final RunLauncher runLauncher;
 
     // StepPoller paket içi (package-private) bir sınıf; bu yüzden kurucu da paket içi. Spring yine de çağırabilir.
     ScenarioRunService(ScenarioService scenarioService, EnvironmentService environmentService,
                        EnvironmentVariableService environmentVariableService, TestRunner testRunner,
-                       StepPoller stepPoller, RunHistoryService runHistoryService, RunLimiter runLimiter) {
+                       StepPoller stepPoller, RunHistoryService runHistoryService, RunLimiter runLimiter,
+                       RunLauncher runLauncher) {
         this.scenarioService = scenarioService;
         this.environmentService = environmentService;
         this.environmentVariableService = environmentVariableService;
@@ -102,14 +113,44 @@ public class ScenarioRunService {
         this.stepPoller = stepPoller;
         this.runHistoryService = runHistoryService;
         this.runLimiter = runLimiter;
+        this.runLauncher = runLauncher;
     }
 
     public ScenarioRunResponse run(Long scenarioId, MultiProjectRunRequest request) {
         return run(scenarioId, request, RunTrigger.MANUAL);
     }
 
-    /** @param trigger elle (MANUAL) mi, zamanlayıcıdan (SCHEDULE) mı; geçmişte görünür. */
+    /**
+     * Senaryoyu çalıştırır ve sonucunu döner (bkz. RunLauncher.runAndWait).
+     *
+     * @param trigger elle (MANUAL) mi, zamanlayıcıdan (SCHEDULE) mı; geçmişte görünür.
+     */
     public ScenarioRunResponse run(Long scenarioId, MultiProjectRunRequest request, RunTrigger trigger) {
+        Prepared prepared = prepare(scenarioId, request, trigger);
+        return runLauncher.runAndWait(prepared.run(), prepared.permit(), prepared.unit(),
+                active -> execute(prepared, active));
+    }
+
+    /** Senaryoyu arka planda başlatır (Faz 6a); sonucu GET /api/runs/{runId} ile izlenir. */
+    public RunStartedResponse start(Long scenarioId, MultiProjectRunRequest request) {
+        Prepared prepared = prepare(scenarioId, request, RunTrigger.MANUAL);
+        return runLauncher.runInBackground(prepared.run(), prepared.permit(), prepared.unit(),
+                active -> execute(prepared, active));
+    }
+
+    /** Denetimleri geçmiş, yeri alınmış, numarası ayrılmış bir çalıştırma: motora verilecek her şey. */
+    private record Prepared(NewRun run, RunLimiter.Permit permit, ScenarioService.Loaded loaded,
+                            Map<Long, ProjectEnvironment> environments, Map<Long, EnvironmentValues> environmentValues,
+                            Map<String, String> variables) {
+
+        /** İlerleme neyi sayar: veri setinde iterasyonları, yoksa ana adımları. */
+        String unit() {
+            return loaded.dataset() == null ? "adım" : "iterasyon";
+        }
+    }
+
+    // Tüm denetimler burada, ilk istekten ÖNCE: hata varsa (404/400/429) çalıştırma hiç başlamaz, kayıt yazılmaz.
+    private Prepared prepare(Long scenarioId, MultiProjectRunRequest request, RunTrigger trigger) {
         ScenarioService.Loaded loaded = scenarioService.load(scenarioId);
         Map<Long, ProjectEnvironment> environments =
                 environmentService.resolveSelection(loaded.projectIds(), request.environments());
@@ -124,23 +165,39 @@ public class ScenarioRunService {
         RunSnapshot snapshot = RunSnapshot.of(ScenarioDefinition.of(loaded), loaded.testCases(), loaded.dataset(),
                 environments.values(), environmentValues, variables);
 
-        Instant startedAt = Instant.now();
-        List<RunStep> steps = loaded.steps();
-        DatasetRows dataset = loaded.dataset();
-        Summary summary;
-        long runId;
-        try (RunLimiter.Permit permit = runLimiter.acquire(environments.keySet())) {
-            runId = runHistoryService.reserveId();
-            VariableContext start = VariableContext.start(variables, environmentValues, new RunInfo(runId, 1, startedAt));
-            RunLimiter.RunDeadline deadline = runLimiter.startDeadline();
-            summary = dataset == null
-                    ? runOnce(steps, environments, start, deadline)
-                    : runIterations(steps, environments, start, dataset, deadline);
+        // Yer yoksa 429. Yer çalıştırma bitince (hata olsa bile) RunLauncher tarafından bırakılır.
+        RunLimiter.Permit permit = runLimiter.acquire(environments.keySet());
+        try {
+            long runId = runHistoryService.reserveId();
+            ScenarioResponse scenario = loaded.scenario();
+            // Geçmiş listesindeki "8/10": veri setinde iterasyon, yoksa adım sayısı.
+            int total = loaded.dataset() == null ? mainCount(loaded.steps()) : loaded.dataset().rows().size();
+            NewRun run = NewRun.multiProject(runId, RunKind.SCENARIO, scenario.id(), scenario.name(),
+                    environments.values(), Instant.now(), total, trigger, snapshot);
+            return new Prepared(run, permit, loaded, environments, environmentValues, variables);
+        } catch (RuntimeException e) {
+            permit.close();
+            throw e;
         }
+    }
+
+    private RunLauncher.Finished<ScenarioRunResponse> execute(Prepared prepared, ActiveRun active) {
+        NewRun run = prepared.run();
+        Instant startedAt = run.startedAt();
+        Map<Long, ProjectEnvironment> environments = prepared.environments();
+        List<RunStep> steps = prepared.loaded().steps();
+        DatasetRows dataset = prepared.loaded().dataset();
+        VariableContext start = VariableContext.start(prepared.variables(), prepared.environmentValues(),
+                new RunInfo(run.id(), 1, startedAt));
+        // İptal işareti süre sınırına bağlı: süre sınırına bakan her yer iptali de görür.
+        RunLimiter.RunDeadline deadline = runLimiter.startDeadline(active.cancellation());
+        Summary summary = dataset == null
+                ? runOnce(steps, environments, start, deadline, active.progress())
+                : runIterations(steps, environments, start, dataset, deadline, active.progress());
 
         long durationMs = Duration.between(startedAt, Instant.now()).toMillis();
-        ScenarioResponse scenario = loaded.scenario();
-        String environmentSummary = ProjectEnvironment.summary(environments.values());
+        ScenarioResponse scenario = prepared.loaded().scenario();
+        String environmentSummary = run.environmentName();
         if (dataset == null) {
             log.info("Senaryo çalıştı: '{}' ortam={} -> {} ({}/{} adım, {} ms)", scenario.name(), environmentSummary,
                     summary.passed() ? "GEÇTİ" : "KALDI", summary.passedSteps(), summary.totalSteps(), durationMs);
@@ -160,10 +217,8 @@ public class ScenarioRunService {
         // Geçmiş listesindeki "8/10": veri setinde iterasyon, yoksa adım sayısı.
         int passedCount = dataset == null ? summary.passedSteps() : summary.passedIterations();
         int totalCount = dataset == null ? summary.totalSteps() : summary.totalIterations();
-        runHistoryService.record(NewRun.multiProject(runId, RunKind.SCENARIO, scenario.id(), scenario.name(),
-                environments.values(), startedAt, durationMs, summary.passed(), passedCount, totalCount, response,
-                trigger, snapshot));
-        return response.withRunId(runId);
+        return new RunLauncher.Finished<>(response.withRunId(run.id()),
+                new RunOutcome(durationMs, summary.passed(), passedCount, totalCount, response));
     }
 
     /** Çalıştırmanın sonucu; yanıt bundan kurulur. Veri seti yoksa iterasyon alanları null. */
@@ -174,8 +229,8 @@ public class ScenarioRunService {
 
     /** Veri seti yok: adımlar bir kez çalışır. Geçen/toplam adım sayısı yalnızca ana adımları sayar. */
     private Summary runOnce(List<RunStep> steps, Map<Long, ProjectEnvironment> environments,
-                            VariableContext context, RunLimiter.RunDeadline deadline) {
-        StepsOutcome outcome = runSteps(steps, environments, context, deadline, true);
+                            VariableContext context, RunLimiter.RunDeadline deadline, RunProgress progress) {
+        StepsOutcome outcome = runSteps(steps, environments, context, deadline, true, progress);
         int mainSteps = mainCount(steps);
         return new Summary(outcome.passedSteps() == mainSteps, outcome.passedSteps(), mainSteps,
                 outcome.stopReason(), outcome.cleanupWarning(), outcome.results(), null, null, null);
@@ -183,7 +238,8 @@ public class ScenarioRunService {
 
     /** Veri seti var: adımlar her satır için bir kez (bir iterasyon) çalışır. */
     private Summary runIterations(List<RunStep> steps, Map<Long, ProjectEnvironment> environments,
-                                  VariableContext start, DatasetRows dataset, RunLimiter.RunDeadline deadline) {
+                                  VariableContext start, DatasetRows dataset, RunLimiter.RunDeadline deadline,
+                                  RunProgress progress) {
         List<Map<String, String>> rows = dataset.rows();
         int mainSteps = mainCount(steps);
         List<IterationResult> iterations = new ArrayList<>();
@@ -196,8 +252,8 @@ public class ScenarioRunService {
         for (int r = 0; r < rows.size(); r++) {
             Map<String, String> row = rows.get(r);
             int index = r + 1;
-            // İlk iterasyon her zaman başlar; sonrakilerden önce süre sınırına bakılır. Başlamayan iterasyon hiçbir
-            // şey oluşturmadığı için temizliği de çalışmaz.
+            // İlk iterasyon her zaman başlar; sonrakilerden önce süre sınırına (ve iptale) bakılır. Başlamayan
+            // iterasyon hiçbir şey oluşturmadığı için temizliği de çalışmaz.
             if (stopReason == null && r > 0 && deadline.isOver()) {
                 stopReason = deadline.stopReason(rows.size() - r, "iterasyon");
             }
@@ -209,7 +265,9 @@ public class ScenarioRunService {
             Instant iterationStart = Instant.now();
             // Her iterasyon başlangıç bağlamının KOPYASIYLA (+ satırın türlü değerleri, {{run.iteration}}) başlar.
             VariableContext context = start.forIteration(dataset.typed(row), index);
-            StepsOutcome outcome = runSteps(steps, environments, context, deadline, false);
+            // Veri setinde ilerleme iterasyon iterasyon sayılır; adım adım değil (null).
+            StepsOutcome outcome = runSteps(steps, environments, context, deadline, false, null);
+            progress.advance();
             long iterationMs = Duration.between(iterationStart, Instant.now()).toMillis();
             boolean passed = outcome.passedSteps() == mainSteps;
             if (passed) {
@@ -262,9 +320,11 @@ public class ScenarioRunService {
      *
      * @param context         bu çalıştırmanın (iterasyonun) bağlamı; adımlar çıktılarını buna ekler
      * @param regressionCheck veri setli iterasyonlarda false (bkz. TestRunner.run)
+     * @param progress        her biten ana adımda artırılır; veri setinde null (orada iterasyonlar sayılır)
      */
     private StepsOutcome runSteps(List<RunStep> steps, Map<Long, ProjectEnvironment> environments,
-                                  VariableContext context, RunLimiter.RunDeadline deadline, boolean regressionCheck) {
+                                  VariableContext context, RunLimiter.RunDeadline deadline, boolean regressionCheck,
+                                  RunProgress progress) {
         int mainSteps = mainCount(steps);
         List<StepResult> results = new ArrayList<>();
         boolean stopped = false;
@@ -273,7 +333,7 @@ public class ScenarioRunService {
         for (int i = 0; i < mainSteps; i++) {
             RunStep step = steps.get(i);
             StepView view = new StepView(step, i + 1, environments);
-            // İlk adım her zaman çalışır; sonrakilerden önce süre sınırına bakılır.
+            // İlk adım her zaman çalışır; sonrakilerden önce süre sınırına (ve iptale) bakılır.
             if (!stopped && i > 0 && deadline.isOver()) {
                 stopped = true;
                 stopReason = deadline.stopReason(mainSteps - i, "adım");
@@ -285,6 +345,9 @@ public class ScenarioRunService {
             Executed executed = execute(step, view, environments, context, deadline, regressionCheck,
                     mainSteps - i - 1);
             results.add(executed.result());
+            if (progress != null) {
+                progress.advance();
+            }
             if (executed.stopReason() != null) {
                 stopReason = executed.stopReason();
             }
@@ -436,14 +499,14 @@ public class ScenarioRunService {
             }
             case DELAY -> {
                 Duration wait = Duration.ofMillis(step.step().delayMs());
-                if (wait.compareTo(deadline.remaining()) > 0) {
+                if (!deadline.fits(wait)) {
                     // Sınıra kadar beklemek sonucu değiştirmez, yalnızca iş parçacığını boşa tutar: hiç beklenmez.
-                    yield new Executed(view.result(StepStatus.SKIPPED, condition,
-                            "Süre sınırına sığmadığı için beklenmedi.", null, null, null), false,
+                    String why = deadline.isCancelled() ? deadline.cancellation().reason() + "; beklenmedi."
+                            : "Süre sınırına sığmadığı için beklenmedi.";
+                    yield new Executed(view.result(StepStatus.SKIPPED, condition, why, null, null, null), false,
                             deadline.waitStopReason(wait, remaining + 1, "adım"));
                 }
-                StepResult result = delay(view, condition, wait);
-                yield new Executed(result, result.status() == StepStatus.PASSED, null);
+                yield delay(view, condition, wait, deadline, remaining);
             }
             case POLL -> {
                 TestCaseResponse testCase = step.testCase();
@@ -482,20 +545,30 @@ public class ScenarioRunService {
     }
 
     /**
-     * Bekleme adımı. Uygulama kapanırken iş parçacığı kesilirse (interrupt) bekleme yarıda biter ve adım kalır;
+     * Bekleme adımı. İptal istenirse (Faz 6a) bekleme hemen biter, adım atlanmış sayılır ve kalan ana adımlar
+     * çalışmaz. Uygulama zorla kapatılırken iş parçacığı kesilirse (interrupt) bekleme yarıda biter ve adım kalır;
      * "kesildi" bilgisi Thread'e geri yazılır ki üst katmanlar da kapanışı görsün.
+     *
+     * @param remaining bu adımdan sonra kalan ana adım sayısı; durma nedeninde geçer
      */
-    private static StepResult delay(StepView view, String condition, Duration wait) {
+    private static Executed delay(StepView view, String condition, Duration wait, RunLimiter.RunDeadline deadline,
+                                  int remaining) {
         Instant startedAt = Instant.now();
         try {
-            Thread.sleep(wait);
+            if (!deadline.sleep(wait)) {
+                long waited = Duration.between(startedAt, Instant.now()).toMillis();
+                return new Executed(view.result(StepStatus.SKIPPED, condition, deadline.cancellation().reason()
+                        + "; bekleme yarıda bırakıldı (" + waited + " ms beklendi).", waited, null, null), false,
+                        deadline.stopReason(remaining, "adım"));
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return view.result(StepStatus.FAILED, condition, "Bekleme yarıda kesildi (uygulama kapanıyor olabilir).",
-                    Duration.between(startedAt, Instant.now()).toMillis(), null, null);
+            return new Executed(view.result(StepStatus.FAILED, condition,
+                    "Bekleme yarıda kesildi (uygulama kapanıyor olabilir).",
+                    Duration.between(startedAt, Instant.now()).toMillis(), null, null), false, null);
         }
-        return view.result(StepStatus.PASSED, condition, wait.toMillis() + " ms beklendi.",
-                Duration.between(startedAt, Instant.now()).toMillis(), null, null);
+        return new Executed(view.result(StepStatus.PASSED, condition, wait.toMillis() + " ms beklendi.",
+                Duration.between(startedAt, Instant.now()).toMillis(), null, null), true, null);
     }
 
     /**

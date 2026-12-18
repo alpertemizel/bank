@@ -12,8 +12,8 @@ import {
   MAX_POLL_INTERVAL_MS,
   MAX_POLL_TIMEOUT_MS,
   MIN_POLL_INTERVAL_MS,
-  runScenario,
   runsTest,
+  startScenario,
   updateScenario,
   type Assignment,
   type EnvironmentMap,
@@ -28,6 +28,9 @@ import { resolveEnvironments } from '../components/EnvironmentMapPicker'
 import DefaultVariablesEditor from '../components/DefaultVariablesEditor'
 import FormulaInput from '../components/FormulaInput'
 import ScenarioRunResult from '../components/ScenarioRunResult'
+import { missingResultMessage } from '../api/runs'
+import { progressText, useBackgroundRun } from '../components/useBackgroundRun'
+import RunningControls from '../components/RunningControls'
 import StepProject from '../components/StepProject'
 import TestPicker from '../components/TestPicker'
 import { methodBadgeClass } from '../components/methodBadge'
@@ -154,7 +157,9 @@ export default function ScenariosPage() {
   // Çalıştırma: Çalıştır'a basınca doğrudan çalışır. Ortam satırdan seçilir, değişkenler senaryonun varsayılanlarıdır.
   // environments: senaryo id → (proje id → ortam id). Seçim yapılmamış projede projenin ilk ortamı kullanılır.
   const [environments, setEnvironments] = useState<Record<number, EnvironmentMap>>({})
-  const [runningId, setRunningId] = useState<number | null>(null)
+  // Çalıştırma arka planda sürer (Faz 6a); background.live o an izlenen çalıştırma (ilerleme, iptal).
+  const background = useBackgroundRun()
+  const runningId = background.live?.targetId ?? null
   const [lastResults, setLastResults] = useState<Record<number, ScenarioRunResponse>>({})
   const [shownResultId, setShownResultId] = useState<number | null>(null)
 
@@ -473,19 +478,34 @@ export default function ScenariosPage() {
 
   // Çalıştır'a basınca doğrudan çalışır: satırda seçili ortamlar ve senaryonun varsayılan değişkenleri.
   // Değişken gönderilmez ({}); backend senaryonun varsayılanlarını kendisi kullanır.
+  // Çalıştırma arka planda başlar; bitene kadar satırda ilerleme ve "İptal" düğmesi görünür. İptal edilen çalıştırmanın
+  // o ana kadarki sonucu da gösterilir (kalan adımlar "atlandı", durma nedeni üstte).
   async function handleRun(scenario: Scenario) {
     const chosen = resolveEnvironments(scenario.projects, workspace, environments[scenario.id] ?? {})
     if (chosen === null) return
-    setRunningId(scenario.id)
     setError(null)
     try {
-      const result = await runScenario(scenario.id, chosen, {})
+      const detail = await background.run(scenario.id, () => startScenario(scenario.id, chosen, {}))
+      if (detail.kind !== 'SCENARIO' || detail.result === null) {
+        setError(missingResultMessage(detail.summary))
+        return
+      }
+      // Geçmişe yazılan sonuçta runId yok; ekrandaki bağlantılar için kaydın numarasını ekliyoruz.
+      const result = { ...detail.result, runId: detail.summary.id }
       setLastResults((prev) => ({ ...prev, [scenario.id]: result }))
       setShownResultId(scenario.id)
     } catch (e) {
+      // Sayfadan çıkılınca izleme durur (AbortError); çalıştırma sunucuda sürer, hata gösterilmez.
+      if (e instanceof DOMException && e.name === 'AbortError') return
       setError(errorMessage(e))
-    } finally {
-      setRunningId(null)
+    }
+  }
+
+  async function handleCancel() {
+    try {
+      await background.cancel()
+    } catch (e) {
+      setError(errorMessage(e))
     }
   }
 
@@ -993,14 +1013,19 @@ export default function ScenariosPage() {
                           />
                         </td>
                         <td className="pe-0 text-end whitespace-nowrap">
-                          <button
-                            className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
-                            onClick={() => void handleRun(scenario)}
-                            disabled={runningId !== null || blocked !== null}
-                            title={blocked ?? 'Seçili ortamda varsayılan değişkenlerle çalıştırır'}
-                          >
-                            <Play size={14} /> {runningId === scenario.id ? 'Çalışıyor…' : 'Çalıştır'}
-                          </button>
+                          {background.live && runningId === scenario.id ? (
+                            <RunningControls text={progressText(background.live)}
+                              cancelRequested={background.live.cancelRequested} onCancel={() => void handleCancel()} />
+                          ) : (
+                            <button
+                              className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
+                              onClick={() => void handleRun(scenario)}
+                              disabled={runningId !== null || blocked !== null}
+                              title={blocked ?? 'Seçili ortamda varsayılan değişkenlerle çalıştırır'}
+                            >
+                              <Play size={14} /> Çalıştır
+                            </button>
+                          )}
                           <button className="btn btn-text-primary btn-sm" onClick={() => startEdit(scenario)}>
                             Düzenle
                           </button>

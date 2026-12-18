@@ -12,6 +12,23 @@ export type RunKind = 'TEST' | 'SCENARIO' | 'SUITE'
 // Çalıştırmayı kim başlattı: kullanıcı (MANUAL) ya da zamanlayıcı (SCHEDULE).
 export type RunTrigger = 'MANUAL' | 'SCHEDULE'
 
+// Çalıştırmanın yaşam döngüsü (Faz 6a): RUNNING → COMPLETED (geçti/kaldı passed'da) | CANCELLED | INTERRUPTED.
+export type RunStatus = 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'INTERRUPTED'
+
+// Süren çalıştırmanın ilerlemesi: "3/7 adım". cancelRequested: "İptal"e basıldı, bir sonraki adımda duracak.
+export type RunProgress = {
+  done: number
+  total: number
+  unit: string
+  cancelRequested: boolean
+}
+
+// Arka planda başlatılan çalıştırmanın yanıtı (?async=true → HTTP 202).
+export type RunStarted = {
+  runId: number
+  status: RunStatus
+}
+
 // Listedeki bir satır. environmentId, ortam sonradan silindiyse ya da çalıştırma birden çok projeye
 // dokunduysa null olur; ortam(lar)ın adı yine environmentName'de ("Auth: DEV, PayHub: TEST").
 export type RunSummary = {
@@ -29,6 +46,9 @@ export type RunSummary = {
   passedCount: number
   totalCount: number
   trigger: RunTrigger
+  status: RunStatus
+  // Yalnızca süren (RUNNING) çalıştırmada dolu.
+  progress: RunProgress | null
 }
 
 export type RunPage = {
@@ -43,10 +63,11 @@ export type RunPage = {
 // if (run.kind === 'SUITE') dedikten sonra TypeScript run.result'ı SuiteRunResponse olarak tanır.
 // TypeScript bunu yalnızca en üst seviyedeki alanla yapabiliyor (summary.kind ile değil); bu yüzden
 // backend'in {summary, result} yanıtına getRun içinde üstte bir kind ekliyoruz.
+// result null olabilir: çalıştırma sürüyorsa (RUNNING) ya da sonuç yazılamadan yarıda kaldıysa (INTERRUPTED).
 export type RunDetail = { summary: RunSummary } & (
-  | { kind: 'TEST'; result: TestRunResponse }
-  | { kind: 'SCENARIO'; result: ScenarioRunResponse }
-  | { kind: 'SUITE'; result: SuiteRunResponse }
+  | { kind: 'TEST'; result: TestRunResponse | null }
+  | { kind: 'SCENARIO'; result: ScenarioRunResponse | null }
+  | { kind: 'SUITE'; result: SuiteRunResponse | null }
 )
 
 export function listRuns(projectId: number | null, page: number, kind: RunKind | null): Promise<RunPage> {
@@ -61,6 +82,46 @@ export async function getRun(id: number): Promise<RunDetail> {
   const raw = await request<{ summary: RunSummary; result: unknown }>(`/api/runs/${id}`)
   // "as RunDetail": result'ın kind'a uyduğunu derleyici bilemez; backend bunu garanti ediyor.
   return { kind: raw.summary.kind, summary: raw.summary, result: raw.result } as RunDetail
+}
+
+// Süren çalıştırmayı iptal eder. Hemen durmaz: sürmekte olan istek biter, kalan adımlar çalıştırılmaz.
+export function cancelRun(id: number): Promise<RunSummary> {
+  return request<RunSummary>(`/api/runs/${id}/cancel`, { method: 'POST' })
+}
+
+// Çalıştırma bitene (RUNNING'den çıkana) kadar durumunu sorar ve bitmiş halini döner.
+// Sorma aralığı 250 ms'den başlayıp 1 sn'ye çıkar: kısa çalıştırmalar hemen görünür, uzunlar sunucuyu yormaz.
+// onProgress: her turda süren çalıştırmanın özeti (ilerleme çubuğu için).
+// signal: AbortController'dan; sayfa kapanınca sormayı bırakmak için. Çalıştırma sunucuda sürmeye devam eder.
+export async function waitForRun(
+  id: number,
+  onProgress?: (summary: RunSummary) => void,
+  signal?: AbortSignal,
+): Promise<RunDetail> {
+  for (let round = 0; ; round++) {
+    const detail = await getRun(id)
+    if (detail.summary.status !== 'RUNNING') return detail
+    onProgress?.(detail.summary)
+    await sleep(Math.min(1000, 250 * 2 ** round), signal)
+  }
+}
+
+// Promise ile bekleme; signal iptal edilirse hata vererek (AbortError) hemen biter.
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('Durduruldu', 'AbortError'))
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      reject(new DOMException('Durduruldu', 'AbortError'))
+    }, { once: true })
+  })
+}
+
+// Sonucu olmayan (yarıda kalmış) çalıştırmanın ekrandaki açıklaması.
+export function missingResultMessage(summary: RunSummary): string {
+  if (summary.status === 'RUNNING') return 'Çalıştırma sürüyor; sonuç bitince burada görünecek.'
+  return `Çalıştırma #${summary.id} yarıda kaldı (uygulama kapandı ya da beklenmeyen bir hata oldu); sonucu yok.`
 }
 
 // --- Anlık görüntü (Faz 5a): çalıştırmada kullanılan tanımların değişmez kopyası ---

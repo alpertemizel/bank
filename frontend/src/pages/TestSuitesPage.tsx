@@ -8,7 +8,7 @@ import {
   createTestSuite,
   deleteTestSuite,
   listTestSuites,
-  runTestSuite,
+  startTestSuite,
   updateTestSuite,
   type SuiteRunResponse,
   type TestSuite,
@@ -17,6 +17,9 @@ import { resolveEnvironments } from '../components/EnvironmentMapPicker'
 import DefaultVariablesEditor from '../components/DefaultVariablesEditor'
 import StepProject from '../components/StepProject'
 import SuiteRunResult from '../components/SuiteRunResult'
+import RunningControls from '../components/RunningControls'
+import { missingResultMessage } from '../api/runs'
+import { progressText, useBackgroundRun } from '../components/useBackgroundRun'
 import TestPicker from '../components/TestPicker'
 import { methodBadgeClass } from '../components/methodBadge'
 import { useWorkspace } from '../components/useWorkspace'
@@ -52,7 +55,8 @@ export default function TestSuitesPage() {
   // Çalıştırma: Çalıştır'a basınca doğrudan çalışır. Ortam satırdan seçilir, değişkenler takımın varsayılanlarıdır.
   // environments: takım id → (proje id → ortam id). Seçim yapılmamış projede projenin ilk ortamı kullanılır.
   const [environments, setEnvironments] = useState<Record<number, EnvironmentMap>>({})
-  const [runningId, setRunningId] = useState<number | null>(null)
+  const background = useBackgroundRun()
+  const runningId = background.live?.targetId ?? null
   const [lastResults, setLastResults] = useState<Record<number, SuiteRunResponse>>({})
   const [shownResultId, setShownResultId] = useState<number | null>(null)
 
@@ -177,19 +181,31 @@ export default function TestSuitesPage() {
 
   // Çalıştır'a basınca doğrudan çalışır: satırda seçili ortamlar ve takımın varsayılan değişkenleri.
   // Değişken gönderilmez ({}); backend takımın varsayılanlarını kendisi kullanır.
+  // Arka planda başlar (Faz 6a); bitene kadar satırda ilerleme ve "İptal" görünür.
   async function handleRun(suite: TestSuite) {
     const chosen = resolveEnvironments(suite.projects, workspace, environments[suite.id] ?? {})
     if (chosen === null) return
-    setRunningId(suite.id)
     setError(null)
     try {
-      const result = await runTestSuite(suite.id, chosen, {})
+      const detail = await background.run(suite.id, () => startTestSuite(suite.id, chosen, {}))
+      if (detail.kind !== 'SUITE' || detail.result === null) {
+        setError(missingResultMessage(detail.summary))
+        return
+      }
+      const result = { ...detail.result, runId: detail.summary.id }
       setLastResults((prev) => ({ ...prev, [suite.id]: result }))
       setShownResultId(suite.id)
     } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
       setError(errorMessage(e))
-    } finally {
-      setRunningId(null)
+    }
+  }
+
+  async function handleCancel() {
+    try {
+      await background.cancel()
+    } catch (e) {
+      setError(errorMessage(e))
     }
   }
 
@@ -379,14 +395,19 @@ export default function TestSuitesPage() {
                           />
                         </td>
                         <td className="pe-0 text-end whitespace-nowrap">
-                          <button
-                            className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
-                            onClick={() => void handleRun(suite)}
-                            disabled={runningId !== null || blocked !== null}
-                            title={blocked ?? 'Seçili ortamda varsayılan değişkenlerle çalıştırır'}
-                          >
-                            <Play size={14} /> {runningId === suite.id ? 'Çalışıyor…' : 'Çalıştır'}
-                          </button>
+                          {background.live && runningId === suite.id ? (
+                            <RunningControls text={progressText(background.live)}
+                              cancelRequested={background.live.cancelRequested} onCancel={() => void handleCancel()} />
+                          ) : (
+                            <button
+                              className="btn btn-text-primary btn-sm inline-flex items-center gap-1"
+                              onClick={() => void handleRun(suite)}
+                              disabled={runningId !== null || blocked !== null}
+                              title={blocked ?? 'Seçili ortamda varsayılan değişkenlerle çalıştırır'}
+                            >
+                              <Play size={14} /> Çalıştır
+                            </button>
+                          )}
                           <button className="btn btn-text-primary btn-sm" onClick={() => startEdit(suite)}>
                             Düzenle
                           </button>

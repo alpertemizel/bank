@@ -12,6 +12,8 @@ public enum AuditAction {
     CREDENTIAL_DELETE,
     /** Test / senaryo / takım çalıştırma */
     RUN,
+    /** Süren bir çalıştırmayı iptal etme (Faz 6a) */
+    CANCEL,
     /** API Explorer'dan elle istek gönderme */
     SEND,
     /** Saklama süresi dolan kayıtların otomatik silinmesi (uygulamanın kendisi yapar) */

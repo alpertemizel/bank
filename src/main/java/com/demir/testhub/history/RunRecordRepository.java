@@ -40,9 +40,21 @@ public interface RunRecordRepository extends JpaRepository<RunRecord, Long> {
             where (:projectId is null or :projectId member of r.projectIds)
               and (:kind is null or r.kind = :kind)
               and (:targetId is null or r.targetId = :targetId)
+              and (:status is null or r.status = :status)
             """)
     Page<RunRecord> search(@Param("projectId") Long projectId, @Param("kind") RunKind kind,
-                           @Param("targetId") Long targetId, Pageable pageable);
+                           @Param("targetId") Long targetId, @Param("status") RunStatus status, Pageable pageable);
+
+    /**
+     * Açılışta önceki çalışmadan "RUNNING" kalan kayıtları INTERRUPTED yapar (bkz. RunHistoryService). V25'teki kısmi
+     * dizin (yalnızca RUNNING satırları) sayesinde tablo büyük olsa da hızlıdır.
+     *
+     * @return değişen satır sayısı
+     */
+    @Modifying
+    @Query("update RunRecord r set r.status = com.demir.testhub.history.RunStatus.INTERRUPTED "
+            + "where r.status = com.demir.testhub.history.RunStatus.RUNNING")
+    int interruptRunning();
 
     /**
      * Toplu silme: tek bir "DELETE ... WHERE started_at < ?" sorgusu. Spring Data'nın deleteAll... metotları

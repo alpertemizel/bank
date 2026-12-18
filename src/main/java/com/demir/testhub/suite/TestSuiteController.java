@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -67,10 +68,17 @@ public class TestSuiteController {
     /**
      * Takımı çalıştırır; her proje için seçilen ortamı kullanır. Testler kalsa da 200 döner; sonuç gövdedeki
      * "passed" alanındadır. İstek: {"environments": {"3": 7, "5": 12}, "variables": {...}}
+     *
+     * ?async=true (Faz 6a): beklemeden 202 + {"runId": 42, "status": "RUNNING"} döner; sonuç GET /api/runs/42.
+     * Doğrulama hataları (404/400) ve sınır (429) yine hemen döner.
      */
     @PostMapping("/{id}/run")
-    public SuiteRunResponse run(@PathVariable Long id,
-                                @Valid @RequestBody MultiProjectRunRequest request) {
-        return suiteRunService.run(id, request);
+    public ResponseEntity<?> run(@PathVariable Long id,
+                                 @RequestParam(defaultValue = "false") boolean async,
+                                 @Valid @RequestBody MultiProjectRunRequest request) {
+        if (async) {
+            return suiteRunService.start(id, request).accepted();
+        }
+        return ResponseEntity.ok(suiteRunService.run(id, request));
     }
 }

@@ -3,6 +3,7 @@
 import { request } from './client'
 import type { EnvironmentChoice } from './environments'
 import type { ProjectRef } from './projects'
+import type { RunStarted } from './runs'
 import type { EnvironmentMap } from './scenarios'
 import type { TestRunResponse } from './testCases'
 
@@ -79,12 +80,14 @@ export function deleteTestSuite(id: number): Promise<void> {
   return request<void>(`${BASE}/${id}`, { method: 'DELETE' })
 }
 
-export function runTestSuite(
+// Test setini arka planda başlatır (Faz 6a): beklemeden çalıştırma numarası döner. Sonuç waitForRun(runId) ile
+// alınır; bu sırada ilerleme görünür ve "İptal" edilebilir.
+export function startTestSuite(
   id: number,
   environments: EnvironmentMap,
   variables: Record<string, string>,
-): Promise<SuiteRunResponse> {
-  return request<SuiteRunResponse>(`${BASE}/${id}/run`, {
+): Promise<RunStarted> {
+  return request<RunStarted>(`${BASE}/${id}/run?async=true`, {
     method: 'POST',
     body: JSON.stringify({ environments, variables }),
   })

@@ -54,10 +54,14 @@ public class DashboardService {
     // CTE ("WITH ... AS"): sorgunun içinde adı olan geçici bir tablo. Sonraki sorgular bunu kendi tablosu
     // gibi kullanır. :projectId null ise filtre yok (tüm projeler). Proje filtresi run_record_project'e bakar:
     // çok projeli bir senaryo (V14) dokunduğu her projenin dashboard'unda sayılır.
+    //
+    // Yalnızca TAMAMLANAN çalıştırmalar sayılır (V25, Faz 6a): süren çalıştırmanın henüz sonucu yok; iptal edilen ya
+    // da yarıda kalan bir çalıştırma ise bir "geçti/kaldı" kararı değil, sayılsa başarı oranını haksız yere düşürürdü.
     private static final String RUNS = """
             runs AS (
                 SELECT r.* FROM run_record r
-                WHERE r.started_at >= :from AND r.started_at < :to
+                WHERE r.status = 'COMPLETED'
+                  AND r.started_at >= :from AND r.started_at < :to
                   AND (:projectId IS NULL OR EXISTS (
                         SELECT 1 FROM run_record_project rp WHERE rp.run_id = r.id AND rp.project_id = :projectId))
             )
@@ -294,7 +298,7 @@ public class DashboardService {
                                    r.triggered_by,
                                    row_number() OVER (PARTITION BY r.kind, r.target_id
                                                       ORDER BY r.started_at DESC, r.id DESC) AS rn
-                            FROM run_record r WHERE r.kind IN ('SCENARIO', 'SUITE')
+                            FROM run_record r WHERE r.kind IN ('SCENARIO', 'SUITE') AND r.status = 'COMPLETED'
                         )
                         SELECT t.kind, t.id, t.name, r.id AS run_id, r.started_at, r.passed,
                                r.passed_count, r.total_count, r.triggered_by

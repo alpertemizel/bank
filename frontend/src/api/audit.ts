@@ -11,6 +11,7 @@ export type AuditAction =
   | 'RUN'
   | 'SEND'
   | 'PURGE'
+  | 'CANCEL'
 
 export type AuditTargetType =
   | 'PROJECT'

@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react
 import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api/client'
 import { listProjects, type Project } from '../api/projects'
-import { getRun, listRuns, type RunDetail, type RunKind, type RunPage } from '../api/runs'
+import { cancelRun, getRun, listRuns, missingResultMessage, type RunDetail, type RunKind, type RunPage, type RunSummary } from '../api/runs'
 import RunSnapshotView from '../components/RunSnapshotView'
 import ScenarioRunResult from '../components/ScenarioRunResult'
 import StepProject from '../components/StepProject'
@@ -77,6 +77,23 @@ export default function RunHistoryPage() {
     }
   }, [projectId, page, kind, reloadCount])
 
+  // Süren (RUNNING) bir çalıştırma görünüyorsa liste 2 sn'de bir kendiliğinden yenilenir: ilerleme ve
+  // bitiş, "Yenile"ye basmadan görünür. Süren yoksa zamanlayıcı kurulmaz (boşuna istek atılmaz).
+  const hasRunning = data?.items.some((r) => r.status === 'RUNNING') ?? false
+  useEffect(() => {
+    if (!hasRunning) return
+    const timer = setTimeout(() => setReloadCount((c) => c + 1), 2000)
+    return () => clearTimeout(timer)
+  }, [hasRunning, data])
+
+  // Açık ayrıntı süren bir çalıştırmanınsa ve liste onun bittiğini gösteriyorsa, sonucunu yükle.
+  useEffect(() => {
+    if (detail?.summary.status !== 'RUNNING' || !data) return
+    const fresh = data.items.find((r) => r.id === detail.summary.id)
+    if (!fresh || fresh.status === 'RUNNING') return
+    getRun(fresh.id).then(setDetail).catch(() => {})
+  }, [data, detail])
+
   useEffect(() => {
     listProjects()
       .then(setProjects)
@@ -112,6 +129,20 @@ export default function RunHistoryPage() {
       setError(null)
     } catch (e) {
       setError(errorMessage(e))
+    }
+  }
+
+  // Satırdaki "İptal": çalıştırma hemen durmaz, sürmekte olan istek bitince kalan adımlar atlanır.
+  async function cancel(id: number) {
+    try {
+      const summary = await cancelRun(id)
+      // Satır hemen "iptal ediliyor" görünsün; asıl bitiş otomatik yenilemeyle gelir.
+      setData((prev) => prev && { ...prev, items: prev.items.map((r) => (r.id === id ? summary : r)) })
+      setError(null)
+    } catch (e) {
+      // 409: bu arada bitmiş olabilir; liste yenilenince doğru hali görünür.
+      setError(errorMessage(e))
+      setReloadCount((c) => c + 1)
     }
   }
 
@@ -219,14 +250,9 @@ export default function RunHistoryPage() {
                             </td>
                             <td className="max-w-xs truncate" title={run.environmentName}>{run.environmentName}</td>
                             <td>
-                              <span className={`badge ${run.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}>
-                                {run.passed ? 'GEÇTİ' : 'KALDI'}
-                              </span>
-                              {run.kind !== 'TEST' && (
-                                <span className="ms-2 text-sm text-muted">{run.passedCount}/{run.totalCount}</span>
-                              )}
+                              <RunStatusCell run={run} onCancel={() => void cancel(run.id)} />
                             </td>
-                            <td className="text-end text-muted">{run.durationMs} ms</td>
+                            <td className="text-end text-muted">{run.status === 'RUNNING' ? 'sürüyor' : `${run.durationMs} ms`}</td>
                             <td className="pe-0 text-end text-muted">
                               {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
                             </td>
@@ -274,6 +300,40 @@ export default function RunHistoryPage() {
   )
 }
 
+// Sonuç hücresi. Faz 6a'dan beri çalıştırmanın bir durumu var: sürüyor, bitti (geçti/kaldı), iptal edildi
+// ya da yarıda kaldı (uygulama kapandı). Geçti/kaldı yalnızca bitmiş ve iptal edilmiş çalıştırmada anlamlı.
+function RunStatusCell({ run, onCancel }: { run: RunSummary; onCancel: () => void }) {
+  const counts = run.kind !== 'TEST' && <span className="ms-2 text-sm text-muted">{run.passedCount}/{run.totalCount}</span>
+  if (run.status === 'RUNNING') {
+    const p = run.progress
+    return (
+      <span className="inline-flex items-center gap-2">
+        <span className="badge badge-subtle-info">SÜRÜYOR</span>
+        <span className="text-sm text-muted">
+          {p?.cancelRequested ? 'İptal ediliyor…' : p ? `${p.done}/${p.total} ${p.unit}` : ''}
+        </span>
+        {/* stopPropagation: tıklama satıra geçip ayrıntıyı açmasın. */}
+        <button type="button" className="btn btn-outline-danger btn-sm" disabled={!!p?.cancelRequested}
+          onClick={(e) => { e.stopPropagation(); onCancel() }} onKeyDown={(e) => e.stopPropagation()}>
+          İptal
+        </button>
+      </span>
+    )
+  }
+  if (run.status === 'CANCELLED') {
+    return <><span className="badge badge-subtle-warning" title="Kullanıcı iptal etti; kalan adımlar çalıştırılmadı">İPTAL EDİLDİ</span>{counts}</>
+  }
+  if (run.status === 'INTERRUPTED') {
+    return <span className="badge badge-subtle-neutral" title="Uygulama kapandığı ya da beklenmeyen bir hata olduğu için yarıda kaldı">YARIDA KALDI</span>
+  }
+  return (
+    <>
+      <span className={`badge ${run.passed ? 'badge-subtle-success' : 'badge-subtle-danger'}`}>{run.passed ? 'GEÇTİ' : 'KALDI'}</span>
+      {counts}
+    </>
+  )
+}
+
 // Açılan kaydın iki görünümü: çalıştırmanın sonucu ve çalıştırmada kullanılan tanımlar (anlık görüntü, Faz 5a).
 // Tanım yalnızca sekmesi açılınca yüklenir; çoğu zaman sonuca bakmak yeter, kopyası da büyük olabilir.
 // Satır kapanıp başka bir satır açılınca bu bileşen yeniden kurulur; sekme yine "Sonuç"tan başlar.
@@ -311,6 +371,8 @@ function RunDetailView({ detail }: { detail: RunDetail }) {
 // Açılan kaydın sonucu; türüne göre test, senaryo ya da test seti görünümü.
 // key: başka bir kayıt açılınca sonuç bileşeni sıfırdan kurulsun (açık adım/test seçimi taşınmasın).
 function RunResultView({ detail }: { detail: RunDetail }) {
+  // Sürüyorsa ya da yarıda kaldıysa sonuç yok.
+  if (detail.result === null) return <p className="mt-3 text-muted">{missingResultMessage(detail.summary)}</p>
   if (detail.kind === 'TEST') {
     return (
       <TestRunResult

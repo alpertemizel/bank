@@ -4,6 +4,7 @@ import { request } from './client'
 import type { DatasetRef } from './datasets'
 import type { EnvironmentChoice } from './environments'
 import type { ProjectRef } from './projects'
+import type { RunStarted } from './runs'
 import type { TestRunResponse } from './testCases'
 
 // Adımın türü (V20, V22): test (HTTP isteği), bekleme, değişken atama ya da sorgula (testi koşul sağlanana kadar
@@ -248,12 +249,14 @@ export function deleteScenario(id: number): Promise<void> {
   return request<void>(`${BASE}/${id}`, { method: 'DELETE' })
 }
 
-export function runScenario(
+// Senaryoyu arka planda başlatır (Faz 6a): beklemeden çalıştırma numarası döner. Sonuç waitForRun(runId) ile alınır;
+// bu sırada ilerleme görünür ve "İptal" edilebilir. Doğrulama hataları (eksik ortam, 429) yine burada hata olur.
+export function startScenario(
   id: number,
   environments: EnvironmentMap,
   variables: Record<string, string>,
-): Promise<ScenarioRunResponse> {
-  return request<ScenarioRunResponse>(`${BASE}/${id}/run`, {
+): Promise<RunStarted> {
+  return request<RunStarted>(`${BASE}/${id}/run?async=true`, {
     method: 'POST',
     body: JSON.stringify({ environments, variables }),
   })

@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 import { errorMessage } from '../../api/client'
 import type { TargetStatus } from '../../api/dashboard'
 import type { ProjectRef } from '../../api/projects'
-import { getRun, type RunDetail } from '../../api/runs'
+import { getRun, missingResultMessage, type RunDetail } from '../../api/runs'
 import ScenarioRunResult from '../ScenarioRunResult'
 import SuiteRunResult from '../SuiteRunResult'
 import { percent } from '../charts/chartUtils'
@@ -172,7 +172,7 @@ function LastResult({ target, state }: { target: TargetStatus; state: LiveState 
     case 'running':
       return (
         <span className="inline-flex items-center gap-1.5 text-sm text-primary" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden /> Çalışıyor…
+          <Loader2 size={14} className="animate-spin" aria-hidden /> Çalışıyor…{state.progress && ` ${state.progress}`}
         </span>
       )
     case 'skipped':
@@ -220,7 +220,9 @@ function Detail({ target, state }: { target: TargetStatus; state: LiveState | un
   if (liveResult?.kind === 'SCENARIO') return <ScenarioRunResult result={liveResult.value} />
   if (liveResult?.kind === 'SUITE') return <SuiteRunResult result={liveResult.value} />
   if (error) return <div className="alert alert-subtle-danger mt-3" role="alert">{error}</div>
-  if (detail?.kind === 'SCENARIO') return <ScenarioRunResult result={detail.result} />
-  if (detail?.kind === 'SUITE') return <SuiteRunResult result={detail.result} />
+  // Son çalıştırma yarıda kaldıysa sonucu yok.
+  if (detail && detail.result === null) return <p className="mt-3 mb-0 text-muted">{missingResultMessage(detail.summary)}</p>
+  if (detail?.kind === 'SCENARIO' && detail.result) return <ScenarioRunResult result={detail.result} />
+  if (detail?.kind === 'SUITE' && detail.result) return <SuiteRunResult result={detail.result} />
   return <p className="mt-3 mb-0 text-muted">Yükleniyor…</p>
 }

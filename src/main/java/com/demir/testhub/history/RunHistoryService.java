@@ -4,8 +4,12 @@ import com.demir.testhub.audit.AuditAction;
 import com.demir.testhub.audit.AuditService;
 import com.demir.testhub.audit.AuditTargetType;
 import com.demir.testhub.common.BadRequestException;
+import com.demir.testhub.common.ConflictException;
 import com.demir.testhub.common.NotFoundException;
+import com.demir.testhub.limits.Cancellation;
 import com.demir.testhub.project.ProjectRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -18,13 +22,16 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * Çalıştırma geçmişi: kaydetme ve okuma.
+ * Çalıştırma geçmişi: kaydetme, okuma ve iptal.
  *
- * Kaydetme, dış istekler BİTTİKTEN sonra çağrılır; transaction yalnızca tek bir INSERT sürer
- * (çalıştırma servisleri bilerek @Transactional değil, bkz. RequestExecutor).
+ * Kayıt iki kısa transaction'da yazılır (Faz 6a): çalıştırma başlarken "RUNNING" (begin), bitince sonucuyla
+ * (finish). Dış istekler sürerken transaction açık DEĞİLDİR (çalıştırma servisleri bilerek @Transactional değil,
+ * bkz. RequestExecutor); bunları sırayla çağıran RunLauncher'dır.
  */
 @Service
 public class RunHistoryService {
+
+    private static final Logger log = LoggerFactory.getLogger(RunHistoryService.class);
 
     public static final int DEFAULT_PAGE_SIZE = 20;
     public static final int MAX_PAGE_SIZE = 100;
@@ -38,18 +45,20 @@ public class RunHistoryService {
     // JSON, ekrana dönen JSON'la birebir aynı biçimde olsun (tarih biçimi, alan adları...).
     private final JsonMapper jsonMapper;
     private final AuditService auditService;
+    private final ActiveRuns activeRuns;
 
     public RunHistoryService(RunRecordRepository runRecordRepository, ProjectRepository projectRepository,
-                             JsonMapper jsonMapper, AuditService auditService) {
+                             JsonMapper jsonMapper, AuditService auditService, ActiveRuns activeRuns) {
         this.runRecordRepository = runRecordRepository;
         this.projectRepository = projectRepository;
         this.jsonMapper = jsonMapper;
         this.auditService = auditService;
+        this.activeRuns = activeRuns;
     }
 
     /**
-     * Çalıştırma BAŞLARKEN geçmiş kaydının numarasını ayırır; kayıt çalıştırma bitince bu numarayla yazılır
-     * (record). Böylece {{run.id}} çalıştırma sürerken de bilinir: istekler "X-Correlation-Id: testhub-207" gibi
+     * Çalıştırma BAŞLARKEN geçmiş kaydının numarasını ayırır; kayıt bu numarayla yazılır (begin). Böylece
+     * {{run.id}} çalıştırma sürerken de bilinir: istekler "X-Correlation-Id: testhub-207" gibi
      * bir başlık taşıyabilir, geçmişteki #207 ile hedef servisin logları eşleşir.
      *
      * Çalıştırma yarıda hata verirse (ör. 400) ayrılan numara kullanılmaz; numaralarda boşluk olur, sorun değil
@@ -62,34 +71,109 @@ public class RunHistoryService {
         return runRecordRepository.nextId();
     }
 
+    /**
+     * Çalıştırma başladı (Faz 6a): kayıt "RUNNING" olarak, sonuçsuz yazılır; anlık görüntü de şimdi. Böylece süren
+     * çalıştırma geçmişte görünür, ilerlemesi izlenir, iptal edilebilir. Çağıran: RunLauncher.
+     */
     @Transactional
-    public Long record(NewRun run) {
-        RunRecord record = new RunRecord(run.id(), run.projectId(), run.projectIds(), run.kind(), run.targetId(),
-                run.targetName(), run.environmentId(), run.environmentName(), run.startedAt(), run.durationMs(),
-                run.passed(), run.passedCount(), run.totalCount(), jsonMapper.writeValueAsString(run.result()),
-                run.trigger());
+    public void begin(NewRun run) {
         // saveAndFlush: INSERT hemen gönderilsin. Kopya satırı run_record'a yabancı anahtarla bağlı; çalıştırma
         // satırı veritabanına yazılmadan kopyası yazılamaz.
-        Long id = runRecordRepository.saveAndFlush(record).getId();
+        runRecordRepository.saveAndFlush(RunRecord.running(run));
         if (run.snapshot() != null) {
-            runRecordRepository.insertSnapshot(id, jsonMapper.writeValueAsString(run.snapshot()));
+            runRecordRepository.insertSnapshot(run.id(), jsonMapper.writeValueAsString(run.snapshot()));
         }
-        // Denetim kaydı tek projeye bağlanabilir: çalıştırma tek projeye dokunduysa o, yoksa proje yok (null).
-        Long auditProjectId = run.projectIds().size() == 1 ? run.projectIds().iterator().next() : null;
-        // Her kayıtlı çalıştırma denetim kaydına da düşer, aynı transaction'da. Ayrıntılı sonuç burada
-        // değil geçmişte (run_record); denetim kaydı yalnızca "kim, neyi, hangi ortamda çalıştırdı" der.
-        String outcome = run.passed() ? "GEÇTİ" : "KALDI";
-        String details = "Ortam: " + run.environmentName() + "; " + outcome + " (" + run.passedCount() + "/"
-                + run.totalCount() + "); çalıştırma #" + id;
+    }
+
+    /**
+     * Çalıştırma bitti: sonucu ve son durumu (COMPLETED, CANCELLED ya da kapanışta INTERRUPTED) yazılır, denetim
+     * kaydına düşer. Çağıran: RunLauncher.
+     *
+     * Kayıt bulunamazsa (çalıştırma sürerken tek testin API'si silindi; kayıt projeyle birlikte silinir) yazacak
+     * bir şey yoktur; hata değil.
+     */
+    @Transactional
+    public void finish(NewRun run, RunStatus status, RunOutcome outcome) {
+        RunRecord record = runRecordRepository.findById(run.id()).orElse(null);
+        if (record == null) {
+            log.warn("Çalıştırma #{} bitti ama kaydı yok (API'si silinmiş olabilir); sonuç yazılmadı", run.id());
+            return;
+        }
+        record.finish(status, outcome.durationMs(), outcome.passed(), outcome.passedCount(), outcome.totalCount(),
+                jsonMapper.writeValueAsString(outcome.result()));
+        String verdict = status == RunStatus.COMPLETED ? (outcome.passed() ? "GEÇTİ" : "KALDI") : status.label();
+        auditRun(run, verdict + " (" + outcome.passedCount() + "/" + outcome.totalCount() + ")");
+    }
+
+    /**
+     * Çalıştırma beklenmeyen bir hatayla yarıda kaldı (bir hata/bug, ya da veritabanına yazılamadı): sonuçsuz
+     * INTERRUPTED. Sonuç yazılamasa da kayıt "sürüyor" görünmesin.
+     */
+    @Transactional
+    public void interrupt(NewRun run, long durationMs) {
+        runRecordRepository.findById(run.id()).ifPresent(record -> {
+            record.finish(RunStatus.INTERRUPTED, durationMs, false, 0, run.totalCount(), null);
+            auditRun(run, RunStatus.INTERRUPTED.label() + " (beklenmeyen hata)");
+        });
+    }
+
+    // Her çalıştırma denetim kaydına da düşer, aynı transaction'da. Ayrıntılı sonuç burada değil geçmişte
+    // (run_record); denetim kaydı yalnızca "kim, neyi, hangi ortamda çalıştırdı" der.
+    private void auditRun(NewRun run, String outcome) {
+        String details = "Ortam: " + run.environmentName() + "; " + outcome + "; çalıştırma #" + run.id();
         if (run.trigger() == RunTrigger.SCHEDULE) {
             // Zamanlayıcının başlattığı çalıştırmada ortada bir kullanıcı yok; işlemi yapan "sistem".
-            auditService.recordSystem(auditProjectId, AuditAction.RUN, targetType(run.kind()), run.targetId(),
+            auditService.recordSystem(run.auditProjectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(),
                     run.targetName(), "Zamanlanmış; " + details);
         } else {
-            auditService.record(auditProjectId, AuditAction.RUN, targetType(run.kind()), run.targetId(),
+            auditService.record(run.auditProjectId(), AuditAction.RUN, targetType(run.kind()), run.targetId(),
                     run.targetName(), details);
         }
-        return id;
+    }
+
+    /**
+     * Açılışta: hâlâ "RUNNING" görünen kayıtlar önceki çalışmadan kalmıştır (uygulama çalıştırma sürerken kapandı ya
+     * da çöktü); onları yürüten thread artık yok. INTERRUPTED yapılır ki sonsuza dek "sürüyor" görünmesinler.
+     *
+     * @return işaretlenen kayıt sayısı
+     */
+    @Transactional
+    public int interruptLeftovers() {
+        return runRecordRepository.interruptRunning();
+    }
+
+    /**
+     * İptal ister (Faz 6a). Çalıştırma hemen durmaz: sürmekte olan istek biter, sıradaki adım/iterasyon/test
+     * çalıştırılmaz, temizlik adımları yine çalışır. Bu yüzden yanıtta durum hâlâ RUNNING olabilir;
+     * progress.cancelRequested true'dur. İkinci kez istenirse yine aynı yanıt döner, denetim kaydı bir kez yazılır.
+     *
+     * @throws NotFoundException kayıt yoksa
+     * @throws ConflictException çalıştırma zaten bittiyse ya da bu sunucuda çalışmıyorsa
+     */
+    @Transactional
+    public RunSummaryResponse cancel(Long id) {
+        RunRecord record = runRecordRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("Çalıştırma kaydı bulunamadı: " + id));
+        if (record.getStatus() != RunStatus.RUNNING) {
+            throw new ConflictException("Çalıştırma #" + id + " zaten bitmiş (" + record.getStatus().label()
+                    + "); iptal edilecek bir şey yok.");
+        }
+        ActiveRun active = activeRuns.find(id).orElseThrow(() -> new ConflictException("Çalıştırma #" + id
+                + " bu sunucuda çalışmıyor (sunucu yeniden başlatılmış olabilir); iptal edilemedi."));
+        if (active.cancellation().cancel(Cancellation.Cause.USER)) {
+            Long projectId = record.getProjectIds().size() == 1 ? record.getProjectIds().iterator().next() : null;
+            auditService.record(projectId, AuditAction.CANCEL, targetType(record.getKind()), record.getTargetId(),
+                    record.getTargetName(), "Çalıştırma #" + id + " iptal edildi");
+            log.info("Çalıştırma #{} için iptal istendi ('{}')", id, record.getTargetName());
+        }
+        return summary(record);
+    }
+
+    /** Listedeki/ayrıntıdaki özet; süren çalıştırmaya bellekteki ilerlemesi eklenir. */
+    private RunSummaryResponse summary(RunRecord record) {
+        RunSummaryResponse.Progress progress = record.getStatus() != RunStatus.RUNNING ? null
+                : activeRuns.find(record.getId()).map(RunSummaryResponse.Progress::of).orElse(null);
+        return RunSummaryResponse.from(record, progress);
     }
 
     private static AuditTargetType targetType(RunKind kind) {
@@ -104,9 +188,10 @@ public class RunHistoryService {
      * @param projectId null: tüm projeler. Verilirse bu projeye dokunan çalıştırmalar (çok projeli senaryolar dahil).
      * @param kind     null: tüm türler
      * @param targetId belirli bir test/senaryo/takımın geçmişi; kind de verilmeli (id'ler türler arasında çakışır)
+     * @param status   null: hepsi. RUNNING: şu an sürenler.
      */
     @Transactional(readOnly = true)
-    public RunPageResponse list(Long projectId, RunKind kind, Long targetId, int page, int size) {
+    public RunPageResponse list(Long projectId, RunKind kind, Long targetId, RunStatus status, int page, int size) {
         if (projectId != null) {
             requireProject(projectId);
         }
@@ -121,16 +206,17 @@ public class RunHistoryService {
         }
 
         Pageable pageable = PageRequest.of(page, size, NEWEST_FIRST);
-        Page<RunRecord> records = runRecordRepository.search(projectId, kind, targetId, pageable);
-        return new RunPageResponse(records.map(RunSummaryResponse::from).getContent(), page, size,
+        Page<RunRecord> records = runRecordRepository.search(projectId, kind, targetId, status, pageable);
+        return new RunPageResponse(records.map(this::summary).getContent(), page, size,
                 records.getTotalElements(), records.getTotalPages());
     }
 
+    /** Sürerken (RUNNING) result null'dır; summary.progress ilerlemeyi söyler. */
     @Transactional(readOnly = true)
     public RunDetailResponse findById(Long id) {
         RunRecord record = runRecordRepository.findById(id)
                 .orElseThrow(() -> new NotFoundException("Çalıştırma kaydı bulunamadı: " + id));
-        return new RunDetailResponse(RunSummaryResponse.from(record), record.getResult());
+        return new RunDetailResponse(summary(record), record.getResult());
     }
 
     /**

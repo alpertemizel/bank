@@ -4,9 +4,13 @@ import com.demir.testhub.environment.EnvironmentChoice;
 import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.environment.EnvironmentVariableService;
 import com.demir.testhub.environment.ProjectEnvironment;
+import com.demir.testhub.history.ActiveRun;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.history.RunLauncher;
+import com.demir.testhub.history.RunOutcome;
+import com.demir.testhub.history.RunStartedResponse;
 import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.testcase.InputVariables;
@@ -43,6 +47,9 @@ import java.util.Map;
  * testhub.limits.max-run-duration'ı aşarsa kalan testler çalıştırılmaz; takım KALDI sayılır ve stopReason
  * nedenini söyler (200 testlik bir takım, her test 30 sn zaman aşımına düşerse 100 dk sürebilirdi).
  *
+ * Beklenen ya da arka planda (Faz 6a, bkz. RunLauncher): run() sonucu bekler, start() numarayı hemen döner. İptal
+ * edilirse sürmekte olan test biter, kalanlar çalıştırılmaz; stopReason "Çalıştırma iptal edildi; kalan 3 test ...".
+ *
  * @Transactional değil: dış istekler sürerken veritabanı bağlantısı tutulmasın (bkz. RequestExecutor).
  */
 @Service
@@ -56,15 +63,18 @@ public class SuiteRunService {
     private final TestRunner testRunner;
     private final RunHistoryService runHistoryService;
     private final RunLimiter runLimiter;
+    private final RunLauncher runLauncher;
 
     public SuiteRunService(TestSuiteService testSuiteService, EnvironmentService environmentService,
-                           EnvironmentVariableService environmentVariableService, TestRunner testRunner, RunHistoryService runHistoryService, RunLimiter runLimiter) {
+                           EnvironmentVariableService environmentVariableService, TestRunner testRunner,
+                           RunHistoryService runHistoryService, RunLimiter runLimiter, RunLauncher runLauncher) {
         this.testSuiteService = testSuiteService;
         this.environmentService = environmentService;
         this.environmentVariableService = environmentVariableService;
         this.testRunner = testRunner;
         this.runHistoryService = runHistoryService;
         this.runLimiter = runLimiter;
+        this.runLauncher = runLauncher;
     }
 
     /** Kullanıcının ekrandan/API'den başlattığı çalıştırma. */
@@ -73,10 +83,30 @@ public class SuiteRunService {
     }
 
     /**
+     * Takımı çalıştırır ve sonucunu döner.
+     *
      * @param trigger zamanlayıcı SCHEDULE verir; geçmişte ve denetim kaydında öyle görünür.
      *                Kurallar (404, 400, 429, süre sınırı) iki durumda da aynıdır.
      */
     public SuiteRunResponse run(Long suiteId, MultiProjectRunRequest request, RunTrigger trigger) {
+        Prepared prepared = prepare(suiteId, request, trigger);
+        return runLauncher.runAndWait(prepared.run(), prepared.permit(), "test", active -> execute(prepared, active));
+    }
+
+    /** Takımı arka planda başlatır; sonucu GET /api/runs/{runId} ile izlenir. */
+    public RunStartedResponse start(Long suiteId, MultiProjectRunRequest request) {
+        Prepared prepared = prepare(suiteId, request, RunTrigger.MANUAL);
+        return runLauncher.runInBackground(prepared.run(), prepared.permit(), "test",
+                active -> execute(prepared, active));
+    }
+
+    /** Denetimleri geçmiş, yeri alınmış, numarası ayrılmış bir çalıştırma: motora verilecek her şey. */
+    private record Prepared(NewRun run, RunLimiter.Permit permit, TestSuiteResponse suite,
+                            Map<Long, ProjectEnvironment> environments, List<TestCaseResponse> testCases,
+                            Map<Long, EnvironmentValues> environmentValues, Map<String, String> variables) {
+    }
+
+    private Prepared prepare(Long suiteId, MultiProjectRunRequest request, RunTrigger trigger) {
         TestSuiteService.Loaded loaded = testSuiteService.load(suiteId);
         Map<Long, ProjectEnvironment> environments =
                 environmentService.resolveSelection(loaded.projectIds(), request.environments());
@@ -91,45 +121,60 @@ public class SuiteRunService {
         RunSnapshot snapshot = RunSnapshot.of(SuiteDefinition.of(loaded), testCases, null, environments.values(),
                 environmentValues, variables);
 
-        Instant startedAt = Instant.now();
+        // Yer yoksa 429. Yer çalıştırma bitince (hata olsa bile) RunLauncher tarafından bırakılır.
+        RunLimiter.Permit permit = runLimiter.acquire(environments.keySet());
+        try {
+            long runId = runHistoryService.reserveId();
+            TestSuiteResponse suite = loaded.suite();
+            NewRun run = NewRun.multiProject(runId, RunKind.SUITE, suite.id(), suite.name(), environments.values(),
+                    Instant.now(), testCases.size(), trigger, snapshot);
+            return new Prepared(run, permit, suite, environments, testCases, environmentValues, variables);
+        } catch (RuntimeException e) {
+            permit.close();
+            throw e;
+        }
+    }
+
+    private RunLauncher.Finished<SuiteRunResponse> execute(Prepared prepared, ActiveRun active) {
+        NewRun run = prepared.run();
+        Instant startedAt = run.startedAt();
+        List<TestCaseResponse> testCases = prepared.testCases();
+        Map<Long, ProjectEnvironment> environments = prepared.environments();
         List<TestRunResponse> results = new ArrayList<>();
         String stopReason = null;
         int passedTests = 0;
-        long runId;
-        try (RunLimiter.Permit permit = runLimiter.acquire(environments.keySet())) {
-            runId = runHistoryService.reserveId();
-            VariableContext start = VariableContext.start(variables, environmentValues, new RunInfo(runId, 1, startedAt));
-            RunLimiter.RunDeadline deadline = runLimiter.startDeadline();
-            for (TestCaseResponse testCase : testCases) {
-                // İlk test her zaman çalışır; sonrakilerden önce süre sınırına bakılır.
-                if (!results.isEmpty() && deadline.isOver()) {
-                    stopReason = deadline.stopReason(testCases.size() - results.size(), "test");
-                    break;
-                }
-                // Her test başlangıç bağlamının KOPYASIYLA çalışır: bir testin yanıttan çektiği değişken
-                // diğerine geçmez, her test aynı başlangıç değerleriyle başlar.
-                TestRunResponse result = testRunner.run(testCase,
-                        environments.get(testCase.projectId()).environment(), start.copy(), true, deadline).response();
-                if (result.passed()) {
-                    passedTests++;
-                }
-                results.add(result);
+
+        VariableContext start = VariableContext.start(prepared.variables(), prepared.environmentValues(),
+                new RunInfo(run.id(), 1, startedAt));
+        RunLimiter.RunDeadline deadline = runLimiter.startDeadline(active.cancellation());
+        for (TestCaseResponse testCase : testCases) {
+            // İlk test her zaman çalışır; sonrakilerden önce süre sınırına (ve iptale) bakılır.
+            if (!results.isEmpty() && deadline.isOver()) {
+                stopReason = deadline.stopReason(testCases.size() - results.size(), "test");
+                break;
             }
+            // Her test başlangıç bağlamının KOPYASIYLA çalışır: bir testin yanıttan çektiği değişken
+            // diğerine geçmez, her test aynı başlangıç değerleriyle başlar.
+            TestRunResponse result = testRunner.run(testCase,
+                    environments.get(testCase.projectId()).environment(), start.copy(), true, deadline).response();
+            if (result.passed()) {
+                passedTests++;
+            }
+            results.add(result);
+            active.progress().advance();
         }
 
-        // Toplam, takımdaki test sayısıdır: süre sınırı yüzünden çalışmayan testler "geçti" sayılmaz.
+        // Toplam, takımdaki test sayısıdır: süre sınırı ya da iptal yüzünden çalışmayan testler "geçti" sayılmaz.
         int total = testCases.size();
         boolean passed = passedTests == total;
         long durationMs = Duration.between(startedAt, Instant.now()).toMillis();
-        TestSuiteResponse suite = loaded.suite();
-        String environmentSummary = ProjectEnvironment.summary(environments.values());
-        log.info("Takım çalıştı: '{}' ortam={} -> {} ({}/{} test, {} ms)", suite.name(), environmentSummary,
+        TestSuiteResponse suite = prepared.suite();
+        log.info("Takım çalıştı: '{}' ortam={} -> {} ({}/{} test, {} ms)", suite.name(), run.environmentName(),
                 passed ? "GEÇTİ" : "KALDI", passedTests, total, durationMs);
         SuiteRunResponse response = new SuiteRunResponse(suite.id(), suite.name(),
-                EnvironmentChoice.from(environments.values()), startedAt, durationMs, passed, passedTests, total, stopReason, results, null);
-        runHistoryService.record(NewRun.multiProject(runId, RunKind.SUITE, suite.id(), suite.name(),
-                environments.values(), startedAt, durationMs, passed, passedTests, total, response, trigger,
-                snapshot));
-        return response.withRunId(runId);
+                EnvironmentChoice.from(environments.values()), startedAt, durationMs, passed, passedTests, total,
+                stopReason, results, null);
+        return new RunLauncher.Finished<>(response.withRunId(run.id()),
+                new RunOutcome(durationMs, passed, passedTests, total, response));
     }
 }

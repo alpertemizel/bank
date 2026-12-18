@@ -4,9 +4,13 @@ import com.demir.testhub.environment.Environment;
 import com.demir.testhub.environment.EnvironmentService;
 import com.demir.testhub.environment.EnvironmentVariableService;
 import com.demir.testhub.environment.ProjectEnvironment;
+import com.demir.testhub.history.ActiveRun;
 import com.demir.testhub.history.NewRun;
 import com.demir.testhub.history.RunHistoryService;
 import com.demir.testhub.history.RunKind;
+import com.demir.testhub.history.RunLauncher;
+import com.demir.testhub.history.RunOutcome;
+import com.demir.testhub.history.RunStartedResponse;
 import com.demir.testhub.history.RunTrigger;
 import com.demir.testhub.limits.RunLimiter;
 import com.demir.testhub.testcase.InputVariables;
@@ -30,6 +34,9 @@ import java.util.Map;
  * Tek başına çalışan testte {{data.x}} ve {{steps.adim.x}} değerleri kullanıcıdan gelir (normalde veri setinden ve
  * önceki adımdan gelirdi). {{env.x}} / {{secret.x}} seçilen ortamda tanımlı olmalı (değilse 400).
  *
+ * İki yol (Faz 6a, bkz. RunLauncher): run() sonucu bekler, start() arka planda başlatıp numarayı döner. İkisi de
+ * önce prepare() ile denetler (404/400/429 hemen döner), sonra aynı execute()'u çalıştırır.
+ *
  * @Transactional değil (bkz. RequestExecutor): test ve ortam kendi kısa transaction'larında okunur.
  */
 @Service
@@ -41,19 +48,39 @@ public class TestRunService {
     private final TestRunner testRunner;
     private final RunHistoryService runHistoryService;
     private final RunLimiter runLimiter;
+    private final RunLauncher runLauncher;
 
     public TestRunService(TestCaseService testCaseService, EnvironmentService environmentService,
                           EnvironmentVariableService environmentVariableService, TestRunner testRunner,
-                          RunHistoryService runHistoryService, RunLimiter runLimiter) {
+                          RunHistoryService runHistoryService, RunLimiter runLimiter, RunLauncher runLauncher) {
         this.testCaseService = testCaseService;
         this.environmentService = environmentService;
         this.environmentVariableService = environmentVariableService;
         this.testRunner = testRunner;
         this.runHistoryService = runHistoryService;
         this.runLimiter = runLimiter;
+        this.runLauncher = runLauncher;
     }
 
+    /** Testi çalıştırır ve sonucunu döner. */
     public TestRunResponse run(Long projectId, Long testCaseId, TestRunRequest request) {
+        Prepared prepared = prepare(projectId, testCaseId, request);
+        return runLauncher.runAndWait(prepared.run(), prepared.permit(), "test", active -> execute(prepared, active));
+    }
+
+    /** Testi arka planda başlatır; sonucu GET /api/runs/{runId} ile izlenir. */
+    public RunStartedResponse start(Long projectId, Long testCaseId, TestRunRequest request) {
+        Prepared prepared = prepare(projectId, testCaseId, request);
+        return runLauncher.runInBackground(prepared.run(), prepared.permit(), "test",
+                active -> execute(prepared, active));
+    }
+
+    /** Denetimleri geçmiş, yeri alınmış, numarası ayrılmış bir çalıştırma: motora verilecek her şey. */
+    private record Prepared(NewRun run, RunLimiter.Permit permit, TestCaseResponse testCase, Environment environment,
+                            Map<Long, EnvironmentValues> environmentValues, Map<String, String> variables) {
+    }
+
+    private Prepared prepare(Long projectId, Long testCaseId, TestRunRequest request) {
         TestCaseResponse testCase = testCaseService.findById(projectId, testCaseId);
         ProjectEnvironment selected = environmentService.getProjectEnvironment(projectId, request.environmentId());
         Environment environment = selected.environment();
@@ -63,20 +90,28 @@ public class TestRunService {
         // Anlık görüntü (V24): motora verilecek testin, ortamın ve değişkenlerin kendisinden; bkz. RunSnapshot.
         RunSnapshot snapshot = RunSnapshot.of(null, List.of(testCase), null, List.of(selected), environmentValues,
                 request.variables());
-        TestRunResponse result;
-        long runId;
-        // Yer yoksa 429; varsa test bitince (hata fırlasa bile) yer kendiliğinden boşalır.
-        try (RunLimiter.Permit permit = runLimiter.acquire(projectId)) {
-            runId = runHistoryService.reserveId();
-            VariableContext context = VariableContext.start(request.variables(), environmentValues,
-                    new RunInfo(runId, 1, Instant.now()));
-            result = testRunner.run(testCase, environment, context, true, runLimiter.startDeadline()).response();
+        // Yer yoksa 429. Yer çalıştırma bitince (hata olsa bile) RunLauncher tarafından bırakılır.
+        RunLimiter.Permit permit = runLimiter.acquire(projectId);
+        try {
+            long runId = runHistoryService.reserveId();
+            NewRun run = NewRun.singleProject(runId, projectId, RunKind.TEST, testCase.id(), testCase.name(),
+                    environment.getId(), environment.getName(), Instant.now(), 1, RunTrigger.MANUAL, snapshot);
+            return new Prepared(run, permit, testCase, environment, environmentValues, request.variables());
+        } catch (RuntimeException e) {
+            permit.close();
+            throw e;
         }
+    }
 
+    private RunLauncher.Finished<TestRunResponse> execute(Prepared prepared, ActiveRun active) {
+        NewRun run = prepared.run();
+        VariableContext context = VariableContext.start(prepared.variables(), prepared.environmentValues(),
+                new RunInfo(run.id(), 1, run.startedAt()));
+        TestRunResponse result = testRunner.run(prepared.testCase(), prepared.environment(), context, true,
+                runLimiter.startDeadline(active.cancellation())).response();
+        active.progress().advance();
         long durationMs = Duration.between(result.startedAt(), Instant.now()).toMillis();
-        runHistoryService.record(NewRun.singleProject(runId, projectId, RunKind.TEST, testCase.id(), testCase.name(),
-                environment.getId(), environment.getName(), result.startedAt(), durationMs, result.passed(),
-                result.passed() ? 1 : 0, 1, result, RunTrigger.MANUAL, snapshot));
-        return result.withRunId(runId);
+        return new RunLauncher.Finished<>(result.withRunId(run.id()),
+                new RunOutcome(durationMs, result.passed(), result.passed() ? 1 : 0, 1, result));
     }
 }

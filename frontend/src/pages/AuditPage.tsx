@@ -16,6 +16,7 @@ const actionLabels: Record<AuditAction, string> = {
   RUN: 'Çalıştırdı',
   SEND: 'İstek gönderdi',
   PURGE: 'Eski kayıtları sildi',
+  CANCEL: 'İptal etti',
 }
 
 // Renk, işlemin "ağırlığını" gösterir: silme kırmızı, sırla ilgili işlemler sarı, çalıştırma mavi.
@@ -29,6 +30,7 @@ const actionBadges: Record<AuditAction, string> = {
   RUN: 'badge-subtle-info',
   SEND: 'badge-subtle-info',
   PURGE: 'badge-subtle-danger',
+  CANCEL: 'badge-subtle-warning',
 }
 
 const targetLabels: Record<AuditTargetType, string> = {

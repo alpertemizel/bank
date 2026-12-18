@@ -78,4 +78,67 @@ class RunLimiterTests {
         assertThat(RunLimiter.RunDeadline.describe(Duration.ofSeconds(90))).isEqualTo("90 sn");
         assertThat(RunLimiter.RunDeadline.describe(Duration.ofMillis(1))).isEqualTo("1 ms");
     }
+
+    // --- İptal (Faz 6a): iptal işareti süre sınırına bağlı; süre sınırına bakan her yer iptali de görür ---
+
+    @Test
+    void cancellationEndsTheDeadlineAndChangesTheMessage() {
+        Cancellation cancellation = new Cancellation();
+        RunLimiter.RunDeadline deadline = limiter.startDeadline(cancellation);
+        assertThat(deadline.isOver()).isFalse();
+        assertThat(deadline.fits(Duration.ofSeconds(1))).isTrue();
+
+        assertThat(cancellation.cancel(Cancellation.Cause.USER)).isTrue();
+        // İkinci istek ilkini değiştirmez (denetim kaydı bir kez yazılsın diye false döner).
+        assertThat(cancellation.cancel(Cancellation.Cause.SHUTDOWN)).isFalse();
+
+        // Henüz hiçbir şey atlanmadı: "iptal edildi" sayılması için motorun iptali görmesi gerekir.
+        assertThat(cancellation.wasHonored()).isFalse();
+        assertThat(deadline.isOver()).isTrue();
+        assertThat(cancellation.wasHonored()).isTrue();
+        assertThat(deadline.fits(Duration.ofMillis(1))).isFalse();
+        assertThat(deadline.remaining()).isEqualTo(Duration.ZERO);
+        assertThat(deadline.stopReason(2, "adım")).isEqualTo("Çalıştırma iptal edildi; kalan 2 adım çalıştırılmadı.");
+        assertThat(deadline.waitStopReason(Duration.ofSeconds(5))).isEqualTo("Çalıştırma iptal edildi.");
+    }
+
+    @Test
+    void cancellingWakesUpASleepingRun() throws InterruptedException {
+        Cancellation cancellation = new Cancellation();
+        RunLimiter.RunDeadline deadline = limiter.startDeadline(cancellation);
+        // Başka bir thread 100 ms sonra iptal eder; 30 sn'lik bekleme hemen bitmeli.
+        Thread.ofVirtual().start(() -> {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            cancellation.cancel(Cancellation.Cause.USER);
+        });
+
+        long start = System.nanoTime();
+        boolean completed = deadline.sleep(Duration.ofSeconds(30));
+        Duration slept = Duration.ofNanos(System.nanoTime() - start);
+
+        assertThat(completed).isFalse();
+        assertThat(slept).isLessThan(Duration.ofSeconds(5));
+        assertThat(cancellation.wasHonored()).isTrue();
+        // İptal yoksa bekleme tamamlanır.
+        assertThat(limiter.startDeadline().sleep(Duration.ofMillis(10))).isTrue();
+    }
+
+    @Test
+    void cleanupAfterCancellationGetsItsGraceFromTheCancelMoment() {
+        Cancellation cancellation = new Cancellation();
+        RunLimiter.RunDeadline main = limiter.startDeadline(cancellation);
+        cancellation.cancel(Cancellation.Cause.USER);
+
+        RunLimiter.RunDeadline cleanup = limiter.cleanupDeadline(main);
+
+        // Ek süre (30 sn) iptal anından başlar; senaryonun 1 dakikalık sınırının sonundan değil.
+        assertThat(cleanup.deadline()).isEqualTo(cancellation.requestedAt().plusSeconds(30));
+        // Temizlik iptal edilemez: kendi (boş) işareti var.
+        assertThat(cleanup.isOver()).isFalse();
+        assertThat(cleanup.isCancelled()).isFalse();
+    }
 }

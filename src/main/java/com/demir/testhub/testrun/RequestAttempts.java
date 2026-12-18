@@ -111,15 +111,20 @@ class RequestAttempts {
                 }
                 wait = retryAfter;
             }
-            if (wait.compareTo(deadline.remaining()) > 0) {
-                note = "Süre sınırı " + describe(wait) + " beklemeye yetmiyor; tekrar denenmedi.";
+            if (!deadline.fits(wait)) {
+                note = deadline.isCancelled() ? deadline.cancellation().reason() + "; tekrar denenmedi."
+                        : "Süre sınırı " + describe(wait) + " beklemeye yetmiyor; tekrar denenmedi.";
                 break;
             }
             log.info("Tekrar denenecek: {} {} -> {}; {} ms sonra ({}/{}. tekrar)", spec.method(), spec.path(),
                     response == null ? failure.getMessage() : response.status(), wait.toMillis(), number,
                     allowedRetries);
             try {
-                Thread.sleep(wait);
+                // İptal edilebilir bekleme (Faz 6a): "İptal"e basılınca hemen uyanır.
+                if (!deadline.sleep(wait)) {
+                    note = deadline.cancellation().reason() + "; beklerken durduruldu, tekrar denenmedi.";
+                    break;
+                }
             } catch (InterruptedException e) {
                 // Uygulama kapanıyor: beklemeyi bırak, "kesildi" bilgisini üst katmanlar da görsün.
                 Thread.currentThread().interrupt();
